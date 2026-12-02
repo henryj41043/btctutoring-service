@@ -281,13 +281,23 @@ export class SessionsService {
       });
   }
 
-  async getSessionsByStudent(student: string, range?: SessionRange) {
-    return this.applyRange(
+  /**
+   * `consistent` asks DynamoDB for a strongly consistent read: the horizon
+   * fill runs right after the app deleted and created sessions, and a stale
+   * read there would leave holes or duplicates.
+   */
+  async getSessionsByStudent(
+    student: string,
+    range?: SessionRange,
+    consistent: boolean = false,
+  ) {
+    const scan = this.applyRange(
       SessionsModel.scan({
         student_id: { eq: student },
       }),
       range,
-    )
+    );
+    return (consistent ? scan.consistent() : scan)
       .all()
       .exec()
       .then((sessions) => {

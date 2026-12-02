@@ -103,9 +103,11 @@ describe('Session horizon fill (integration)', () => {
       .set('x-test-role', 'admin');
 
     expect(res.status).toBe(201);
-    expect(Students.get).toHaveBeenCalledWith('s-1');
+    // Both reads are strongly consistent: the fill follows the app's writes.
+    expect(Students.get).toHaveBeenCalledWith('s-1', { consistent: true });
     expect(Sessions.scan).toHaveBeenCalledWith({ student_id: { eq: 's-1' } });
     expect(chain.between).toHaveBeenCalled();
+    expect(chain.consistent).toHaveBeenCalledTimes(1);
     expect(res.body.studentsFilled).toBe(1);
   });
 

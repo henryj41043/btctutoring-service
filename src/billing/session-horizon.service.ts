@@ -123,12 +123,14 @@ export class SessionHorizonService {
       to: boundaries[HORIZON_MONTHS_AHEAD + 1],
     };
     const [studentsRes, contactsRes, sessionsRes] = await Promise.all([
+      // A single-student fill follows the app's own writes (schedule saved,
+      // sessions removed and created), so it reads them back consistently.
       opts.studentId
-        ? this.students.getStudent(opts.studentId)
+        ? this.students.getStudent(opts.studentId, true)
         : this.students.getStudents(),
       this.contacts.getContacts(),
       opts.studentId
-        ? this.sessions.getSessionsByStudent(opts.studentId, range)
+        ? this.sessions.getSessionsByStudent(opts.studentId, range, true)
         : this.sessions.getAllSessions(range),
     ]);
     const students = studentsRes as unknown as Student[];

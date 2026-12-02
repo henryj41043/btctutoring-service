@@ -508,11 +508,21 @@ describe('SessionsService', () => {
     });
 
     it('getSessionsByStudent scans by student', async () => {
-      scanResolves(Model, []);
+      const chain = scanResolves(Model, []);
       await service.getSessionsByStudent('student-1');
       expect(Model.scan).toHaveBeenCalledWith({
         student_id: { eq: 'student-1' },
       });
+      expect(chain.consistent).not.toHaveBeenCalled();
+    });
+
+    it('getSessionsByStudent reads consistently when asked', async () => {
+      const chain = scanResolves(Model, [{ id: 'a' }]);
+      await expect(
+        service.getSessionsByStudent('student-1', undefined, true),
+      ).resolves.toEqual([{ id: 'a' }]);
+      expect(chain.consistent).toHaveBeenCalledTimes(1);
+      expect(chain.all).toHaveBeenCalled();
     });
 
     it('getAllSessions scans everything', async () => {
