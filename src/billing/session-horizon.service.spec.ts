@@ -326,12 +326,17 @@ describe('SessionHorizonService', () => {
       sessions.getSessionsByStudent.mockResolvedValue([]);
       sessions.getAllSessions.mockResolvedValue([group()]);
       const result = await service.fillHorizon(now, { studentId: 's-1' });
-      expect(students.getStudent).toHaveBeenCalledWith('s-1');
+      // Consistent reads: the fill follows the app's own writes.
+      expect(students.getStudent).toHaveBeenCalledWith('s-1', true);
       expect(students.getStudents).not.toHaveBeenCalled();
-      expect(sessions.getSessionsByStudent).toHaveBeenCalledWith('s-1', {
-        from: '2026-09-01T04:00:00.000Z',
-        to: '2027-01-01T05:00:00.000Z',
-      });
+      expect(sessions.getSessionsByStudent).toHaveBeenCalledWith(
+        's-1',
+        {
+          from: '2026-09-01T04:00:00.000Z',
+          to: '2027-01-01T05:00:00.000Z',
+        },
+        true,
+      );
       expect(sessions.getAllSessions).not.toHaveBeenCalled();
       expect(result.sessionsCreated).toBe(26);
       expect(result.groupSessionsCreated).toBe(0);
@@ -677,6 +682,7 @@ describe('SessionHorizonService', () => {
       expect(sessions.getSessionsByStudent).toHaveBeenCalledWith(
         's-1',
         expect.anything(),
+        true,
       );
     });
 

@@ -54,6 +54,7 @@ export interface ScanChainMock {
   le: jest.Mock;
   beginsWith: jest.Mock;
   in: jest.Mock;
+  consistent: jest.Mock;
   all: jest.Mock;
   exec: jest.Mock;
 }
@@ -67,6 +68,7 @@ function makeScanChain(exec: jest.Mock): ScanChainMock {
   chain.le = jest.fn(() => chain);
   chain.beginsWith = jest.fn(() => chain);
   chain.in = jest.fn(() => chain);
+  chain.consistent = jest.fn(() => chain);
   chain.all = jest.fn(() => chain);
   return chain;
 }

@@ -437,9 +437,15 @@ export class StudentsService {
     );
   }
 
-  async getStudent(id: string) {
-    // Keyed GetItem; array-of-one preserves the old scan-result shape.
-    return StudentsModel.get(id)
+  async getStudent(id: string, consistent: boolean = false) {
+    // Keyed GetItem; array-of-one preserves the old scan-result shape. A
+    // consistent read is for the horizon fill, which runs right after the
+    // app saved the student's new schedule.
+    return (
+      consistent
+        ? StudentsModel.get(id, { consistent: true })
+        : StudentsModel.get(id)
+    )
       .then((student) => {
         return student ? [student] : [];
       })

@@ -52,6 +52,17 @@ describe('StudentsService', () => {
       expect(Model.get).toHaveBeenCalledWith('student-1');
     });
 
+    it('getStudent reads consistently when asked', async () => {
+      const student = sampleStudent();
+      Model.get.mockResolvedValue(student);
+      await expect(service.getStudent('student-1', true)).resolves.toEqual([
+        student,
+      ]);
+      expect(Model.get).toHaveBeenCalledWith('student-1', {
+        consistent: true,
+      });
+    });
+
     it('getStudent returns an empty array for a missing id', async () => {
       Model.get.mockResolvedValue(undefined);
       await expect(service.getStudent('missing')).resolves.toEqual([]);
