@@ -130,6 +130,96 @@ describe('Contacts (integration)', () => {
     expect(res.status).toBe(400);
   });
 
+  describe("PUT /contacts/availability (a tutor's own availability)", () => {
+    const availability = [
+      { days: ['MONDAY', 'THURSDAY'], start_time: '16:00', end_time: '21:30' },
+    ];
+
+    beforeEach(() => {
+      Model.get.mockReset();
+      Model.update.mockReset();
+    });
+
+    it('a tutor saves their own availability: only that field, only their record', async () => {
+      Model.get.mockResolvedValue({ id: 'contact-tutor', hourly_rate: 40 });
+      Model.update.mockResolvedValue({ id: 'contact-tutor', hourly_rate: 40 });
+
+      const res = await request(server())
+        .put('/contacts/availability')
+        .set('x-test-role', 'tutor')
+        .send({ availability, id: 'someone-else', hourly_rate: 500 });
+
+      expect(res.status).toBe(200);
+      // Never the record: it carries admin-only data.
+      expect(res.body).toEqual({ id: 'contact-tutor', availability });
+      expect(Model.update).toHaveBeenCalledTimes(1);
+      expect(Model.update).toHaveBeenCalledWith(
+        { id: 'contact-tutor' },
+        { availability },
+      );
+    });
+
+    it.each(['lead', 'head'])('a %s tutor may save too', async (role) => {
+      Model.get.mockResolvedValue({ id: `contact-${role}` });
+      Model.update.mockResolvedValue({});
+      const res = await request(server())
+        .put('/contacts/availability')
+        .set('x-test-role', role)
+        .send({ availability });
+      expect(res.status).toBe(200);
+      expect(Model.update).toHaveBeenCalledWith(
+        { id: `contact-${role}` },
+        { availability },
+      );
+    });
+
+    it('an invalid block is a 400 with a readable message, nothing written', async () => {
+      const res = await request(server())
+        .put('/contacts/availability')
+        .set('x-test-role', 'tutor')
+        .send({
+          availability: [
+            { days: ['MONDAY'], start_time: '20:00', end_time: '16:00' },
+          ],
+        });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe(
+        'Availability 1 must start before it ends.',
+      );
+      expect(Model.update).not.toHaveBeenCalled();
+    });
+
+    it('a body without availability is a 400', async () => {
+      const res = await request(server())
+        .put('/contacts/availability')
+        .set('x-test-role', 'tutor')
+        .send({});
+      expect(res.status).toBe(400);
+      expect(Model.update).not.toHaveBeenCalled();
+    });
+
+    it.each(['support', 'none', 'admin'])(
+      '%s is refused (403)',
+      async (role) => {
+        const res = await request(server())
+          .put('/contacts/availability')
+          .set('x-test-role', role)
+          .send({ availability });
+        expect(res.status).toBe(403);
+        expect(Model.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a tutor still cannot use the full contact update', async () => {
+      const res = await request(server())
+        .put('/contacts')
+        .set('x-test-role', 'tutor')
+        .send({ id: 'contact-tutor', hourly_rate: 500 });
+      expect(res.status).toBe(403);
+      expect(Model.update).not.toHaveBeenCalled();
+    });
+  });
+
   it('admin deletes a contact', async () => {
     Model.delete.mockResolvedValue(undefined);
     const res = await request(server())

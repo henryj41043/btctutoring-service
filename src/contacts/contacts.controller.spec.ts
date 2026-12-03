@@ -47,6 +47,7 @@ describe('ContactsController', () => {
       getContactsSummary: jest.fn(),
       createContact: jest.fn(),
       updateContact: jest.fn(),
+      updateOwnAvailability: jest.fn(),
       deleteContact: jest.fn(),
     };
     const module: TestingModule = await Test.createTestingModule({
@@ -248,6 +249,70 @@ describe('ContactsController', () => {
       await expect(
         controller.updateContact(reqAs(noGroups), contact),
       ).rejects.toThrow('Unauthorized');
+    });
+  });
+
+  describe('updateOwnAvailability', () => {
+    const availability = [
+      { days: ['MONDAY'], start_time: '16:00', end_time: '20:00' },
+    ];
+
+    it.each([
+      ['a tutor', tutor],
+      ['a lead tutor', lead],
+      [
+        'the head tutor',
+        { ...lead, groups: ['HeadTutors'], contact: 'c-head' },
+      ],
+    ])('%s saves their OWN availability', async (_name, user) => {
+      service.updateOwnAvailability.mockResolvedValue({
+        id: user.contact,
+        availability,
+      } as never);
+      await expect(
+        controller.updateOwnAvailability(reqAs(user), { availability }),
+      ).resolves.toEqual({ id: user.contact, availability });
+      // The record is the caller's own: the id comes from the token.
+      expect(service.updateOwnAvailability).toHaveBeenCalledWith(
+        user.contact,
+        availability,
+      );
+    });
+
+    it('ignores any contact id in the request body', async () => {
+      service.updateOwnAvailability.mockResolvedValue({} as never);
+      await controller.updateOwnAvailability(reqAs(tutor), {
+        availability,
+        id: 'someone-else',
+      } as never);
+      expect(service.updateOwnAvailability).toHaveBeenCalledWith(
+        'contact-tutor',
+        availability,
+      );
+    });
+
+    it('passes a missing body through for the service to refuse', async () => {
+      service.updateOwnAvailability.mockResolvedValue({} as never);
+      await controller.updateOwnAvailability(reqAs(tutor), undefined as never);
+      expect(service.updateOwnAvailability).toHaveBeenCalledWith(
+        'contact-tutor',
+        undefined,
+      );
+    });
+
+    it.each([
+      ['an admin (uses the full update)', admin],
+      ['support staff', { ...tutor, groups: ['SupportStaff'] }],
+      ['a user in no group', { ...tutor, groups: [] }],
+      ['a user without a groups array', { ...tutor, groups: undefined }],
+      ['a tutor without a contact record', { ...tutor, contact: '' }],
+    ])('refuses %s', async (_name, user) => {
+      await expect(
+        controller.updateOwnAvailability(reqAs(user as unknown as User), {
+          availability,
+        }),
+      ).rejects.toThrow('Unauthorized');
+      expect(service.updateOwnAvailability).not.toHaveBeenCalled();
     });
   });
 

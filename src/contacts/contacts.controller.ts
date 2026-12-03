@@ -115,6 +115,29 @@ export class ContactsController {
     }
   }
 
+  /**
+   * A tutor saves their own tutoring availability (client 2026-11-26). The
+   * record is always the caller's own (the contact id comes from the token,
+   * never from the request) and only its availability is written. Admins
+   * keep using the full update above; Support Staff do not tutor.
+   */
+  @Put('availability')
+  @UseGuards(AuthGuard('jwt'))
+  async updateOwnAvailability(
+    @Request() req: express.Request,
+    @Body() body: { availability?: unknown },
+  ) {
+    const user: User = req.user as User;
+    if (!user.contact || !isTutorLike(user.groups ?? [])) {
+      Logger.error('User not authorized to update availability');
+      throw new ForbiddenException('Unauthorized');
+    }
+    return this.contactsService.updateOwnAvailability(
+      user.contact,
+      body?.availability,
+    );
+  }
+
   @Delete(':id')
   @UseGuards(AuthGuard('jwt'))
   async deleteContact(
