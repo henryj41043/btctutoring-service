@@ -3,12 +3,14 @@ import {
   ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { DynamoDBDocumentClient, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { ContactsModel } from '../models/contacts.model';
 import { Contact } from '../models/contact.model';
 import { randomUUID } from 'crypto';
 import { WEEKDAY_BY_JS_DAY } from '../sessions/session-builder';
+import { cleanAvailability } from './availability';
 
 /** Billing cycles a contact may carry ('biweekly' and 'custom' are legacy). */
 export const BILLING_CYCLES = [
@@ -364,6 +366,27 @@ export class ContactsService {
       .then((updatedContact) => {
         return updatedContact;
       })
+      .catch((error: Error) => {
+        Logger.error(error.message, error);
+        return Promise.reject(error);
+      });
+  }
+
+  /**
+   * A tutor changes their OWN tutoring availability (client 2026-11-26).
+   * Writes that one field of that one record and nothing else: every other
+   * contact field stays an admin's to edit. Returns only what was written,
+   * never the record (it carries admin-only data).
+   */
+  async updateOwnAvailability(contactId: string, availability: unknown) {
+    const blocks = cleanAvailability(availability);
+    // An update would create a missing record; refuse an unknown id instead.
+    const [existing] = await this.getContact(contactId);
+    if (!existing) {
+      throw new NotFoundException('Contact not found.');
+    }
+    return ContactsModel.update({ id: contactId }, { availability: blocks })
+      .then(() => ({ id: contactId, availability: blocks }))
       .catch((error: Error) => {
         Logger.error(error.message, error);
         return Promise.reject(error);

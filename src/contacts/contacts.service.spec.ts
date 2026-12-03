@@ -526,6 +526,67 @@ describe('ContactsService', () => {
     });
   });
 
+  describe('updateOwnAvailability', () => {
+    const blocks = [
+      { days: ['MONDAY'], start_time: '16:00', end_time: '20:00' },
+    ];
+
+    it('writes only the availability of that contact and returns only that', async () => {
+      Model.get.mockResolvedValue({ id: 'contact-1', hourly_rate: 40 });
+      Model.update.mockResolvedValue({ id: 'contact-1', hourly_rate: 40 });
+
+      await expect(
+        service.updateOwnAvailability('contact-1', [
+          { ...blocks[0], hourly_rate: 99 },
+        ]),
+      ).resolves.toEqual({ id: 'contact-1', availability: blocks });
+      expect(Model.get).toHaveBeenCalledWith('contact-1');
+      expect(Model.update).toHaveBeenCalledTimes(1);
+      expect(Model.update).toHaveBeenCalledWith(
+        { id: 'contact-1' },
+        { availability: blocks },
+      );
+    });
+
+    it('an empty list clears the availability', async () => {
+      Model.get.mockResolvedValue({ id: 'contact-1' });
+      Model.update.mockResolvedValue({});
+      await expect(
+        service.updateOwnAvailability('contact-1', []),
+      ).resolves.toEqual({ id: 'contact-1', availability: [] });
+      expect(Model.update).toHaveBeenCalledWith(
+        { id: 'contact-1' },
+        { availability: [] },
+      );
+    });
+
+    it('refuses an invalid block before reading or writing anything', async () => {
+      await expect(
+        service.updateOwnAvailability('contact-1', [
+          { days: ['MONDAY'], start_time: '18:00', end_time: '17:00' },
+        ]),
+      ).rejects.toThrow('Availability 1 must start before it ends.');
+      expect(Model.get).not.toHaveBeenCalled();
+      expect(Model.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown contact instead of creating one', async () => {
+      Model.get.mockResolvedValue(undefined);
+      await expect(
+        service.updateOwnAvailability('ghost', blocks),
+      ).rejects.toThrow('Contact not found.');
+      expect(Model.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the update fails', async () => {
+      Model.get.mockResolvedValue({ id: 'contact-1' });
+      Model.update.mockRejectedValue(new Error('update boom'));
+      await expect(
+        service.updateOwnAvailability('contact-1', blocks),
+      ).rejects.toThrow('update boom');
+    });
+  });
+
   describe('deleteContact', () => {
     it('deletes the contact and returns a confirmation', async () => {
       Model.delete.mockResolvedValue(undefined);
