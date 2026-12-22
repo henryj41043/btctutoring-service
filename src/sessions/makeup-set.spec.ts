@@ -171,6 +171,21 @@ describe('planMakeupSet', () => {
     expect(plan.minutes_left).toBe(45);
   });
 
+  it('accepts dates after the last day of service through the make-up date', () => {
+    const plan = planMakeupSet(
+      student({
+        service_end_date: '2026-10-10',
+        makeup_end_date: '2026-10-15',
+        make_up_batches: [earned(1, 60)],
+      }),
+      [],
+      [day(9, 15), day(20, 15)],
+      NOW,
+    );
+    expect(plan.accepted).toEqual([0]);
+    expect(plan.skipped).toEqual([{ index: 1, reason: 'after_service_end' }]);
+  });
+
   it('treats a legacy balance without batches as earned today', () => {
     const plan = planMakeupSet(
       student({ make_up_minutes: 30 }),

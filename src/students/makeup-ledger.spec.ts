@@ -5,7 +5,8 @@ import {
   consumeMakeupMinutes,
   isExpired,
   MAKEUP_EXPIRY_DAYS,
-  serviceEndInstant,
+  makeupEndInstant,
+  makeupEndKey,
   unbankMakeupMinutes,
 } from './makeup-ledger';
 
@@ -40,26 +41,96 @@ describe('make-up ledger', () => {
     ).toBe(false);
   });
 
-  describe('serviceEndInstant', () => {
+  describe('makeupEndInstant', () => {
     it('is the last millisecond of the last Eastern day', () => {
       expect(
-        serviceEndInstant(student({ service_end_date: '2026-07-10' })),
+        makeupEndInstant(student({ service_end_date: '2026-07-10' })),
       ).toEqual(new Date('2026-07-11T03:59:59.999Z'));
       // Winter: Eastern standard time.
       expect(
-        serviceEndInstant(student({ service_end_date: '2026-12-31T00:00:00' })),
+        makeupEndInstant(student({ service_end_date: '2026-12-31T00:00:00' })),
       ).toEqual(new Date('2027-01-01T04:59:59.999Z'));
     });
 
     it('is null without a usable end date', () => {
-      expect(serviceEndInstant(student())).toBeNull();
-      expect(serviceEndInstant(student({ service_end_date: null }))).toBeNull();
+      expect(makeupEndInstant(student())).toBeNull();
+      expect(makeupEndInstant(student({ service_end_date: null }))).toBeNull();
       expect(
-        serviceEndInstant(student({ service_end_date: 'soon-enough' })),
+        makeupEndInstant(student({ service_end_date: 'soon-enough' })),
       ).toBeNull();
       expect(
-        serviceEndInstant(student({ service_end_date: '2026-07' })),
+        makeupEndInstant(student({ service_end_date: '2026-07' })),
       ).toBeNull();
+    });
+  });
+
+  describe('make-ups allowed after the service end', () => {
+    const batch = { minutes: 45, earned_date: daysAgo(5) };
+
+    it('the make-up date moves the end of the minutes, not of the service', () => {
+      const s = student({
+        service_end_date: '2026-07-10',
+        makeup_end_date: '2026-07-31',
+      });
+      expect(makeupEndKey(s)).toBe('2026-07-31');
+      expect(makeupEndInstant(s)).toEqual(new Date('2026-08-01T03:59:59.999Z'));
+    });
+
+    it('a make-up date before the end, unusable or without an end date changes nothing', () => {
+      expect(
+        makeupEndKey(
+          student({
+            service_end_date: '2026-07-10',
+            makeup_end_date: '2026-07-01',
+          }),
+        ),
+      ).toBe('2026-07-10');
+      expect(
+        makeupEndKey(
+          student({ service_end_date: '2026-07-10', makeup_end_date: 'soon' }),
+        ),
+      ).toBe('2026-07-10');
+      expect(
+        makeupEndKey(
+          student({ service_end_date: '2026-07-10', makeup_end_date: null }),
+        ),
+      ).toBe('2026-07-10');
+      expect(makeupEndKey(student({ makeup_end_date: '2026-07-31' }))).toBe(
+        undefined,
+      );
+    });
+
+    it('keeps the minutes through the make-up date, then expires them', () => {
+      const ended = {
+        service_end_date: '2026-06-20',
+        make_up_batches: [batch],
+      };
+      expect(
+        availableMakeupMinutes(
+          // NOW is still 8pm on June 30 in New York.
+          student({ ...ended, makeup_end_date: '2026-06-30' }),
+          NOW,
+        ),
+      ).toBe(45);
+      expect(
+        availableMakeupMinutes(
+          student({ ...ended, makeup_end_date: '2026-06-29' }),
+          NOW,
+        ),
+      ).toBe(0);
+    });
+
+    it('never extends the 90-day life of the minutes', () => {
+      expect(
+        availableMakeupMinutes(
+          student({
+            service_end_date: '2026-06-20',
+            makeup_end_date: '2026-07-31',
+            make_up_batches: [{ minutes: 45, earned_date: daysAgo(90) }],
+          }),
+          NOW,
+        ),
+      ).toBe(0);
     });
   });
 

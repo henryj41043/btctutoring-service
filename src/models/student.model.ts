@@ -117,8 +117,14 @@ export class Student {
   mid_month_change_period?: string;
   /** 'YYYY-MM-DD' last day of service (inclusive); the final month prorates to it. */
   service_end_date?: string | null;
-  /** The status applied by the daily job once service_end_date has passed. */
+  /** The status applied by the daily job once service (and make-ups) ended. */
   end_status?: string | null;
+  /**
+   * 'YYYY-MM-DD' last day a make-up may be held, on or after service_end_date.
+   * Moves only the make-up minutes and the end status: billing and regular
+   * sessions keep to service_end_date. Absent = make-ups end with service.
+   */
+  makeup_end_date?: string | null;
   /** The service_end_date the admins were reminded about (daily job). */
   end_reminder_sent?: string;
   /** Monthly price replacing the package's price for this student (null on save = clear). */

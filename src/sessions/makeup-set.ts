@@ -3,7 +3,7 @@ import { Student } from '../models/student.model';
 import {
   availableMakeupMinutes,
   consumeMakeupMinutes,
-  serviceEndInstant,
+  makeupEndInstant,
 } from '../students/makeup-ledger';
 import { sessionMinutes } from './attendance';
 
@@ -30,7 +30,7 @@ export interface MakeupCandidate {
 /**
  * Why a proposed make-up cannot be scheduled: the minutes are used up; they
  * exist today but lapse before that date; or the date is after the student's
- * last day of service.
+ * last day for make-ups (the last day of service unless an admin extended it).
  */
 export type MakeupSkipReason =
   | 'insufficient'
@@ -114,7 +114,7 @@ export function planMakeupSet(
     }))
     .sort((a, b) => a.at.getTime() - b.at.getTime() || a.index - b.index);
 
-  const serviceEnd = serviceEndInstant(student);
+  const makeupEnd = makeupEndInstant(student);
   // The same student if minutes never lapsed: tells "expired" from "used up".
   const unexpiring: Student = { ...student, make_up_never_expire: true };
   /**
@@ -140,7 +140,7 @@ export function planMakeupSet(
         reason: 'conflict',
         message: conflict,
       });
-    } else if (serviceEnd && step.at.getTime() > serviceEnd.getTime()) {
+    } else if (makeupEnd && step.at.getTime() > makeupEnd.getTime()) {
       skipped.push({ index: step.index!, reason: 'after_service_end' });
     } else if (step.minutes > 0 && fits(student, kept, step)) {
       kept.push(step);

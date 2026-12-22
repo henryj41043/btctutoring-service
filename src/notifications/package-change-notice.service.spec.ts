@@ -313,6 +313,13 @@ describe('PackageChangeNoticeService', () => {
       'already announced for this effective date',
       { pending_changes: [change({ notice_sent: '2026-09-24' })] },
     ],
+    [
+      'effective after the last day of service',
+      {
+        service_end_date: '2026-09-23',
+        makeup_end_date: '2026-10-31',
+      },
+    ],
     ['not an active student', { status: 'Onboarding' }],
     ['no pending changes', { pending_changes: [] }],
     [

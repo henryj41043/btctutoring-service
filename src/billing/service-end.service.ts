@@ -4,6 +4,7 @@ import { SessionsService } from '../sessions/sessions.service';
 import { Student } from '../models/student.model';
 import { Session, SessionType } from '../models/session.model';
 import { STUDENT_STATUS } from '../students/student-status';
+import { makeupEndKey } from '../students/makeup-ledger';
 import { PENDING_STATUS } from '../sessions/session-builder';
 import { dayAfterStartIso, easternDateKey, keyOf } from './eastern-time';
 
@@ -19,7 +20,8 @@ export interface ServiceEndResult {
 /**
  * Applies service end dates (daily job). The end date is the LAST day of
  * service, so a student moves to their end status the first morning after
- * it; a missed run is caught up by the next one. Pending tutoring sessions
+ * it, or after the last day for make-ups when an admin set a later one; a
+ * missed run is caught up by the next one. Pending tutoring sessions
  * after an end date are removed for every student carrying one — this also
  * repairs a cleanup the app could not finish. Sessions that were held,
  * cancelled or are make-ups are never touched.
@@ -46,7 +48,11 @@ export class ServiceEndService {
           student.id,
           end,
         );
-        if (student.status === STUDENT_STATUS.ACTIVE_STUDENT && end < today) {
+        const lastDay = makeupEndKey(student) ?? end;
+        if (
+          student.status === STUDENT_STATUS.ACTIVE_STUDENT &&
+          lastDay < today
+        ) {
           await this.students.applyServiceEnd(student);
           result.studentsEnded++;
         }
