@@ -3,7 +3,7 @@ import { StudentsService } from '../students/students.service';
 import { Student } from '../models/student.model';
 import { STUDENT_STATUS } from '../students/student-status';
 import { pendingChangesOf } from '../students/pending-changes';
-import { easternDateKey } from './eastern-time';
+import { easternDateKey, keyOf } from './eastern-time';
 
 export interface PromotionRunResult {
   /** Students whose scheduled change(s) became their current package. */
@@ -15,7 +15,9 @@ export interface PromotionRunResult {
  * change may fall on any day, so the 1st-of-month run can't be the only
  * promoter. Everything due on or before today's Eastern date is applied, so
  * a missed run is caught up by the next one. Billing never waits for this:
- * the statement engine prices a scheduled change by its date.
+ * the statement engine prices a scheduled change by its date. A change dated
+ * after the service end date never applies, even while the student is still
+ * Active for their last make-ups.
  */
 @Injectable()
 export class PackagePromotionService {
@@ -32,12 +34,14 @@ export class PackagePromotionService {
       if (student.status !== STUDENT_STATUS.ACTIVE_STUDENT || !student.id) {
         continue;
       }
+      const end = keyOf(student.service_end_date);
+      const through = end && end < today ? end : today;
       const due = pendingChangesOf(student).some(
-        (c) => c.effective.slice(0, 10) <= today,
+        (c) => c.effective.slice(0, 10) <= through,
       );
       if (!due) continue;
       try {
-        await this.students.promotePendingChanges(student, today);
+        await this.students.promotePendingChanges(student, through);
         result.studentsPromoted++;
       } catch (err) {
         this.logger.error(

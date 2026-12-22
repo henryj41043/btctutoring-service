@@ -300,6 +300,26 @@ describe('Students & Notes (integration, admin-only)', () => {
       expect(StudentModel.update).not.toHaveBeenCalled();
     });
 
+    it('stores the last day for make-ups, and refuses one before the end date', async () => {
+      StudentModel.update.mockClear();
+      StudentModel.update.mockResolvedValue({});
+      const save = (makeupEnd: string) =>
+        request(server()).put('/students').set('x-test-role', 'admin').send({
+          id: 's-1',
+          service_end_date: '2027-01-13',
+          makeup_end_date: makeupEnd,
+        });
+      const bad = await save('2027-01-12');
+      expect(bad.status).toBe(400);
+      expect(StudentModel.update).not.toHaveBeenCalled();
+      const ok = await save('2027-01-31');
+      expect(ok.status).toBe(200);
+      expect(StudentModel.update).toHaveBeenCalledWith(
+        { id: 's-1' },
+        { service_end_date: '2027-01-13', makeup_end_date: '2027-01-31' },
+      );
+    });
+
     it('rejects a discount above 100 percent', async () => {
       StudentModel.update.mockClear();
       const res = await request(server())

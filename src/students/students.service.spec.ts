@@ -906,8 +906,79 @@ describe('StudentsService', () => {
         } as unknown as Student);
         expect(lastUpdate()).toEqual({
           $SET: {},
-          $REMOVE: ['service_end_date', 'end_status'],
+          $REMOVE: ['service_end_date', 'end_status', 'makeup_end_date'],
         });
+      });
+
+      it('persists the last day for make-ups with the end date', async () => {
+        Model.update.mockResolvedValue({});
+        await service.updateStudent({
+          id: 's-1',
+          service_end_date: '2026-10-15',
+          makeup_end_date: '2026-11-15',
+        } as unknown as Student);
+        expect(lastUpdate()).toEqual({
+          service_end_date: '2026-10-15',
+          makeup_end_date: '2026-11-15',
+        });
+      });
+
+      it('never stores a make-up date without an end date', async () => {
+        Model.update.mockResolvedValue({});
+        await service.updateStudent({
+          id: 's-1',
+          makeup_end_date: '2026-11-15',
+        } as unknown as Student);
+        expect(lastUpdate()).toEqual({});
+      });
+
+      it('a null make-up date alone is removed', async () => {
+        Model.update.mockResolvedValue({});
+        await service.updateStudent({
+          id: 's-1',
+          service_end_date: '2026-10-15',
+          makeup_end_date: null,
+        } as unknown as Student);
+        expect(lastUpdate()).toEqual({
+          $SET: { service_end_date: '2026-10-15' },
+          $REMOVE: ['makeup_end_date'],
+        });
+      });
+
+      it.each([['2026-11-15T00:00:00'], ['11/15/2026'], ['2026-13-40'], ['']])(
+        'rejects the make-up date %p before writing',
+        async (date) => {
+          await expect(
+            service.updateStudent({
+              id: 's-1',
+              service_end_date: '2026-10-15',
+              makeup_end_date: date,
+            } as unknown as Student),
+          ).rejects.toThrow(
+            'makeup_end_date must be formatted YYYY-MM-DD, or null to clear.',
+          );
+          expect(Model.update).not.toHaveBeenCalled();
+        },
+      );
+
+      it('rejects a make-up date before the end date, accepts the same day', async () => {
+        await expect(
+          service.updateStudent({
+            id: 's-1',
+            service_end_date: '2026-10-15',
+            makeup_end_date: '2026-10-14',
+          } as unknown as Student),
+        ).rejects.toThrow(
+          'makeup_end_date cannot be before the service end date.',
+        );
+        expect(Model.update).not.toHaveBeenCalled();
+        Model.update.mockResolvedValue({});
+        await service.updateStudent({
+          id: 's-1',
+          service_end_date: '2026-10-15',
+          makeup_end_date: '2026-10-15',
+        } as unknown as Student);
+        expect(Model.update).toHaveBeenCalledTimes(1);
       });
 
       it('a null end status alone is removed', async () => {

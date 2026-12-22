@@ -201,6 +201,43 @@ describe('Sessions (integration)', () => {
       });
     });
 
+    it('a tutor books past the end date only through the last day for make-ups', async () => {
+      const eastern = (days: number) =>
+        new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'America/New_York',
+        }).format(new Date(Date.now() + days * 86400000));
+      const ending = {
+        id: 'st-1',
+        name: 'Pat',
+        status: 'Active Student',
+        assigned_tutor_id: 'contact-tutor',
+        service_end_date: eastern(-3),
+        make_up_batches: [
+          { minutes: 60, earned_date: new Date().toISOString() },
+        ],
+      };
+      const book = () =>
+        request(server())
+          .post('/sessions/makeup-set?dry_run=true')
+          .set('x-test-role', 'tutor')
+          .send(body());
+
+      StudentModel.get.mockResolvedValue(ending);
+      const closed = await book();
+      expect(closed.body.accepted).toEqual([]);
+
+      StudentModel.get.mockResolvedValue({
+        ...ending,
+        makeup_end_date: eastern(8),
+      });
+      const open = await book();
+      expect(open.status).toBe(200);
+      expect(open.body).toMatchObject({
+        accepted: [0, 1],
+        skipped: [{ index: 2, reason: 'after_service_end' }],
+      });
+    });
+
     it('a tutor cannot create a set for another tutor, or for a student who is not theirs', async () => {
       const other = await request(server())
         .post('/sessions/makeup-set')

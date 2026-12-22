@@ -80,6 +80,35 @@ describe('ServiceEndService', () => {
     expect(res.studentsEnded).toBe(0);
   });
 
+  it('keeps a student Active through the last day for make-ups', async () => {
+    students.getStudents.mockResolvedValue([
+      student({ makeup_end_date: '2026-09-14' }),
+    ]);
+    sessions.getSessionsByStudent.mockResolvedValue([
+      session({ id: 'regular' }),
+      session({ id: 'makeup', type: 'MAKE_UP' as never }),
+    ]);
+    const res = await service.applyServiceEnds(now);
+    expect(students.applyServiceEnd).not.toHaveBeenCalled();
+    // Regular sessions still stop at the end date.
+    expect(sessions.getSessionsByStudent).toHaveBeenCalledWith('s-1', {
+      from: '2026-09-14T04:00:00.000Z',
+    });
+    expect(sessions.deleteSession.mock.calls).toEqual([['regular']]);
+    expect(res).toEqual({ studentsEnded: 0, sessionsDeleted: 1 });
+  });
+
+  it('ends the student the morning after the last day for make-ups', async () => {
+    students.getStudents.mockResolvedValue([
+      student({
+        service_end_date: '2026-09-01',
+        makeup_end_date: '2026-09-13',
+      }),
+    ]);
+    const res = await service.applyServiceEnds(now);
+    expect(res.studentsEnded).toBe(1);
+  });
+
   it('uses the Eastern date, not the UTC one', async () => {
     students.getStudents.mockResolvedValue([
       student({ service_end_date: '2026-09-14' }),

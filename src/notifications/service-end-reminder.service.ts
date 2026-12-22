@@ -5,6 +5,7 @@ import { ContactsService } from '../contacts/contacts.service';
 import { StudentsService } from '../students/students.service';
 import { Contact } from '../models/contact.model';
 import { isCurrentAdmin } from '../models/user-groups';
+import { makeupEndKey } from '../students/makeup-ledger';
 import { Student } from '../models/student.model';
 import { brandedEmail } from './email-template';
 
@@ -158,9 +159,13 @@ export class ServiceEndReminderService {
 
     const blocks = reminders.map((r) => {
       const s = r.student;
+      const makeupEnd = makeupEndKey(s);
       return [
         `${s.name} (${r.familyName})`,
         `  Last day of service: ${this.formatDate(r.endDate)}`,
+        ...(makeupEnd && makeupEnd > r.endDate
+          ? [`  Make-ups allowed through: ${this.formatDate(makeupEnd)}`]
+          : []),
         `  Then: ${s.end_status || 'Past Student'}`,
         `  Package: ${s.package || '—'}`,
         `  Tutor: ${r.tutorName}`,

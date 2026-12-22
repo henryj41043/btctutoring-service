@@ -97,6 +97,8 @@ export class PackageChangeNoticeService {
             ({ change }) =>
               change.effective > today &&
               change.effective <= horizon &&
+              (!student.service_end_date ||
+                change.effective <= student.service_end_date) &&
               change.notice_sent !== change.effective,
           )
           .map(({ change, index }) => ({

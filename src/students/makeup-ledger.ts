@@ -21,15 +21,30 @@ export interface LedgerResult {
   unrecovered: number;
 }
 
-/** The instant the student's service ends (end of their last Eastern day), or null. */
-export function serviceEndInstant(student: Student): Date | null {
-  const key = keyOf(student.service_end_date);
-  if (!key || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
+const dayOf = (value: string | null | undefined): string | undefined => {
+  const key = keyOf(value);
+  return key && /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : undefined;
+};
+
+/**
+ * The last day ('YYYY-MM-DD') a make-up may be held: the service end date,
+ * or the later make-up date an admin set. Undefined while service has no end.
+ */
+export function makeupEndKey(student: Student): string | undefined {
+  const end = dayOf(student.service_end_date);
+  const extended = dayOf(student.makeup_end_date);
+  return end && extended && extended > end ? extended : end;
+}
+
+/** The instant make-ups end (the close of makeupEndKey, Eastern), or null. */
+export function makeupEndInstant(student: Student): Date | null {
+  const key = makeupEndKey(student);
+  if (!key) return null;
   const next = Date.parse(dayAfterStartIso(key));
   return isNaN(next) ? null : new Date(next - 1);
 }
 
-/** When a batch lapses on its own (null = never). Service end is handled apart. */
+/** When a batch lapses on its own (null = never). The last day for make-ups is handled apart. */
 function naturalExpiry(batch: MakeupBatch, student: Student): number | null {
   if (student.make_up_never_expire) return null;
   return new Date(batch.earned_date).getTime() + MAKEUP_EXPIRY_DAYS * DAY_MS;
@@ -37,15 +52,15 @@ function naturalExpiry(batch: MakeupBatch, student: Student): number | null {
 
 /**
  * True when a batch is past its 90-day life (never, if the student is
- * exempt) — or the student's service has ended: every remaining minute
- * expires with the last day of service, exempt or not.
+ * exempt) — or make-ups have ended: every remaining minute expires with the
+ * last day for make-ups, exempt or not.
  */
 export function isExpired(
   batch: MakeupBatch,
   student: Student,
   now: Date,
 ): boolean {
-  const end = serviceEndInstant(student);
+  const end = makeupEndInstant(student);
   if (end && now.getTime() > end.getTime()) return true;
   const expiry = naturalExpiry(batch, student);
   return expiry !== null && expiry <= now.getTime();
@@ -94,7 +109,7 @@ export function availableMakeupMinutes(
 ): number {
   const batches = student.make_up_batches;
   if (!batches || batches.length === 0) {
-    const end = serviceEndInstant(student);
+    const end = makeupEndInstant(student);
     if (end && now.getTime() > end.getTime()) return 0;
     return student.make_up_minutes ?? 0;
   }

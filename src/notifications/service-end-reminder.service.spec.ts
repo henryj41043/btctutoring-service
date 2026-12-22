@@ -162,6 +162,22 @@ describe('ServiceEndReminderService', () => {
     expect(stamped()).toEqual([['s-1', '2026-10-28']]);
   });
 
+  it('names the last day for make-ups when one is set, and only then', async () => {
+    studentsService.getStudents.mockResolvedValue([
+      student({ makeup_end_date: '2026-11-15' }),
+    ] as never);
+    await service.sendServiceEndReminders();
+    expect(textTo('ada@x.com')).toContain(
+      'Make-ups allowed through: Nov 15, 2026',
+    );
+
+    sesMock.resetHistory();
+    studentsService.getStudents.mockResolvedValue([student()] as never);
+    await service.sendServiceEndReminders();
+    expect(textTo('ada@x.com')).toContain('Last day of service: Oct 28, 2026');
+    expect(textTo('ada@x.com')).not.toContain('Make-ups allowed');
+  });
+
   it('picks only active students ending after today and within the horizon, not yet stamped for that date', async () => {
     studentsService.getStudents.mockResolvedValue([
       student({ id: 'today', service_end_date: '2026-10-14' }),

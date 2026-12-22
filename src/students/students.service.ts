@@ -128,6 +128,9 @@ export class StudentsService {
       service_end_date: student.service_end_date,
       // The end status only means something alongside an end date.
       end_status: student.service_end_date ? student.end_status : undefined,
+      makeup_end_date: student.service_end_date
+        ? student.makeup_end_date
+        : undefined,
       price_override: student.price_override,
       // A 0% discount is no discount: never stored.
       discount_percent: student.discount_percent || undefined,
@@ -220,20 +223,19 @@ export class StudentsService {
   }
 
   /**
-   * Rejects a malformed service end date or end status before anything is
-   * written (null = clear, undefined = leave alone).
+   * Rejects a malformed service end date, make-up date or end status before
+   * anything is written (null = clear, undefined = leave alone).
    */
   private assertServiceEnd(student: Student): void {
-    const end: unknown = student.service_end_date;
+    this.assertDay('service_end_date', student.service_end_date);
+    this.assertDay('makeup_end_date', student.makeup_end_date);
     if (
-      end !== undefined &&
-      end !== null &&
-      (typeof end !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(end) ||
-        isNaN(Date.parse(`${end}T00:00:00Z`)))
+      student.service_end_date &&
+      student.makeup_end_date &&
+      student.makeup_end_date < student.service_end_date
     ) {
       throw new BadRequestException(
-        'service_end_date must be formatted YYYY-MM-DD, or null to clear.',
+        'makeup_end_date cannot be before the service end date.',
       );
     }
     const status: unknown = student.end_status;
@@ -244,6 +246,19 @@ export class StudentsService {
     ) {
       throw new BadRequestException(
         `end_status must be one of: ${END_STATUSES.join(', ')}.`,
+      );
+    }
+  }
+
+  private assertDay(field: string, value: unknown): void {
+    if (value === undefined || value === null) return;
+    if (
+      typeof value !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+      isNaN(Date.parse(`${value}T00:00:00Z`))
+    ) {
+      throw new BadRequestException(
+        `${field} must be formatted YYYY-MM-DD, or null to clear.`,
       );
     }
   }
@@ -363,12 +378,15 @@ export class StudentsService {
     }
   }
 
-  /** A null end date clears it together with its end status. */
+  /** A null end date clears it together with its end status and make-up date. */
   private serviceEndRemovals(student: Student): string[] {
     if (student.service_end_date === null) {
-      return ['service_end_date', 'end_status'];
+      return ['service_end_date', 'end_status', 'makeup_end_date'];
     }
-    return student.end_status === null ? ['end_status'] : [];
+    const remove: string[] = [];
+    if (student.end_status === null) remove.push('end_status');
+    if (student.makeup_end_date === null) remove.push('makeup_end_date');
+    return remove;
   }
 
   /**

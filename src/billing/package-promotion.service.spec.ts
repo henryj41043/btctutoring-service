@@ -51,6 +51,33 @@ describe('PackagePromotionService', () => {
     expect(students.promotePendingChanges).toHaveBeenCalledTimes(1);
   });
 
+  it('never promotes a change dated after the service end date', async () => {
+    // Still Active (make-ups run on), but regular service is over.
+    students.getStudents.mockResolvedValue([
+      student({
+        service_end_date: '2026-10-13',
+        makeup_end_date: '2026-10-31',
+      }),
+    ]);
+    const res = await service.promoteDueChanges(now);
+    expect(students.promotePendingChanges).not.toHaveBeenCalled();
+    expect(res.studentsPromoted).toBe(0);
+  });
+
+  it('still promotes a change that fell before the end date, up to that date', async () => {
+    students.getStudents.mockResolvedValue([
+      student({
+        service_end_date: '2026-10-14',
+        makeup_end_date: '2026-10-31',
+      }),
+    ]);
+    await service.promoteDueChanges(new Date('2026-10-20T07:00:00Z'));
+    expect(students.promotePendingChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 's-1' }),
+      '2026-10-14',
+    );
+  });
+
   it('catches up after missed runs', async () => {
     await service.promoteDueChanges(new Date('2026-11-02T07:00:00Z'));
     expect(students.promotePendingChanges).toHaveBeenCalledWith(
