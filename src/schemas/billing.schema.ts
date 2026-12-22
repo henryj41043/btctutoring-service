@@ -6,6 +6,8 @@ export const BillingSchema = new dynamoose.Schema({
     hashKey: true,
   },
   contact_id: String,
+  // Only on an extra payer's row (see billing-record.model).
+  payer_id: String,
   period_start: String,
   cycle: String,
   amount: Number,

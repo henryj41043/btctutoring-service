@@ -12,6 +12,8 @@ import { FamilyLink } from '../models/guardian.model';
 import { randomUUID } from 'crypto';
 import { WEEKDAY_BY_JS_DAY } from '../sessions/session-builder';
 import { cleanAvailability } from './availability';
+import { hasShareFrom } from '../billing/bill-split';
+import { easternDateKey } from '../billing/eastern-time';
 
 /** Billing cycles a contact may carry ('biweekly' and 'custom' are legacy). */
 export const BILLING_CYCLES = [
@@ -34,6 +36,8 @@ const EMPLOYMENT_INQUIRY = 'Employment Inquiry';
 /** Refusal while other parents still point at this contact. */
 export const HAS_LINKED_PARENTS =
   'This contact has parents or guardians linked to them. Remove those links first.';
+export const PAYS_A_SHARE =
+  'This person pays part of the family’s bill. End their share first.';
 
 @Injectable()
 export class ContactsService {
@@ -418,6 +422,12 @@ export class ContactsService {
         return Promise.reject(error);
       });
     if (linked.length > 0) throw new ConflictException(HAS_LINKED_PARENTS);
+    // Nor may someone vanish from a bill they still pay part of.
+    const [contact] = (await this.getContact(id)) as unknown as Contact[];
+    const thisMonth = easternDateKey(new Date()).slice(0, 7);
+    if (contact?.family_id && hasShareFrom(contact.billing_shares, thisMonth)) {
+      throw new ConflictException(PAYS_A_SHARE);
+    }
     return ContactsModel.delete({
       id: id,
     })

@@ -26,6 +26,7 @@ import {
   Statement,
   StatementLine,
 } from '../src/billing/statement-engine';
+import { payersOf } from '../src/billing/bill-split';
 
 const lineText = (l: StatementLine): string =>
   `${l.student_name}: ${l.package} ${l.from}→${l.to} ${l.sessions_billed}/${l.sessions_in_month} $${l.amount} [${l.flags.join(',')}]`;
@@ -81,6 +82,7 @@ async function main(): Promise<void> {
       parsed.year,
       parsed.month,
       catalog,
+      payersOf(contactId, contacts, month),
     );
     console.log(
       `\n== ${contact.first_name} ${contact.last_name} (${contactId}) ${month}`,

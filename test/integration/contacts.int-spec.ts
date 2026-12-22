@@ -7,6 +7,7 @@ import { GuardiansController } from '../../src/contacts/guardians.controller';
 import { GuardiansService } from '../../src/contacts/guardians.service';
 import { ContactsModel } from '../../src/models/contacts.model';
 import { StudentsModel } from '../../src/models/students.model';
+import { BillingModel } from '../../src/models/billing.model';
 import { ModelMock, scanResolves } from '../model-mock';
 import { bootIntegrationApp } from './helpers';
 
@@ -16,6 +17,10 @@ jest.mock('../../src/models/contacts.model', () => ({
 
 jest.mock('../../src/models/students.model', () => ({
   StudentsModel: require('../model-mock').makeModelMock(),
+}));
+
+jest.mock('../../src/models/billing.model', () => ({
+  BillingModel: require('../model-mock').makeModelMock(),
 }));
 
 const Model = ContactsModel as unknown as ModelMock;
@@ -151,6 +156,22 @@ describe('Contacts (integration)', () => {
       Model.update.mockResolvedValue({});
       scanResolves(Model, []);
       scanResolves(StudentsModel as unknown as ModelMock, []);
+      scanResolves(BillingModel as unknown as ModelMock, []);
+    });
+
+    it('an admin sets a parent’s share of the bill', async () => {
+      const share = { from_month: '2999-01', kind: 'percent', value: 50 };
+      const send = (body: object, role = 'admin') =>
+        request(server())
+          .put('/contacts/main/guardians/linked/share')
+          .set('x-test-role', role)
+          .send(body);
+      const res = await send(share);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ id: 'linked', billing_shares: [share] });
+      expect((await send({ ...share, value: 101 })).status).toBe(400);
+      expect((await send(share, 'tutor')).status).toBe(403);
+      expect(Model.update).toHaveBeenCalledTimes(1);
     });
 
     it('an admin links an existing contact', async () => {
@@ -186,7 +207,7 @@ describe('Contacts (integration)', () => {
       expect(unlink.status).toBe(200);
       expect(Model.update).toHaveBeenLastCalledWith(
         { id: 'linked' },
-        { $REMOVE: ['family_id', 'relationship'] },
+        { $REMOVE: ['family_id', 'relationship', 'billing_shares'] },
       );
     });
 
@@ -306,6 +327,7 @@ describe('Contacts (integration)', () => {
   });
 
   it('admin deletes a contact', async () => {
+    Model.get.mockResolvedValue({ id: 'c-1' });
     Model.delete.mockResolvedValue(undefined);
     const res = await request(server())
       .delete('/contacts/c-1')

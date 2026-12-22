@@ -8,6 +8,7 @@ import { ContactsService } from './contacts.service';
 import { ContactsModel } from '../models/contacts.model';
 import { StudentsModel } from '../models/students.model';
 import { Contact } from '../models/contact.model';
+import { BillingModel } from '../models/billing.model';
 import { ModelMock, scanRejects, scanResolves } from '../../test/model-mock';
 
 jest.mock('../models/contacts.model', () => ({
@@ -17,11 +18,18 @@ jest.mock('../models/students.model', () => ({
   StudentsModel: require('../../test/model-mock').makeModelMock(),
 }));
 
+jest.mock('../models/billing.model', () => ({
+  BillingModel: require('../../test/model-mock').makeModelMock(),
+}));
+
+const Billing = BillingModel as unknown as ModelMock;
 const Contacts = ContactsModel as unknown as ModelMock;
 const Students = StudentsModel as unknown as ModelMock;
 
 const contact = (over: Partial<Contact>): Contact =>
   ({ service: 'Tutoring', ...over }) as Contact;
+// Dec 22 2026, mid-morning Eastern: December is the current month.
+const NOW = new Date('2026-12-22T15:00:00Z');
 const main = contact({ id: 'main', first_name: 'Ada', last_name: 'Byron' });
 const extra = contact({
   id: 'extra',
@@ -50,6 +58,7 @@ describe('GuardiansService', () => {
     Contacts.update.mockResolvedValue({});
     scanResolves(Contacts, []);
     scanResolves(Students, []);
+    scanResolves(Billing, []);
     contacts.createContact.mockResolvedValue({ id: 'new' });
     service = new GuardiansService(contacts as unknown as ContactsService);
   });
@@ -68,6 +77,7 @@ describe('GuardiansService', () => {
           email: '',
           phone_number: '',
           relationship: '',
+          billing_shares: [],
         },
         {
           id: 'extra',
@@ -76,6 +86,7 @@ describe('GuardiansService', () => {
           email: 'will@example.com',
           phone_number: '5550001111',
           relationship: 'Father',
+          billing_shares: [],
         },
       ]);
       expect(Contacts.scan).toHaveBeenCalledWith({ family_id: { eq: 'main' } });
@@ -322,15 +333,189 @@ describe('GuardiansService', () => {
       });
       expect(Contacts.update).toHaveBeenCalledWith(
         { id: 'extra' },
-        { $REMOVE: ['family_id', 'relationship'] },
+        { $REMOVE: ['family_id', 'relationship', 'billing_shares'] },
       );
       expect(Contacts.delete).not.toHaveBeenCalled();
+    });
+
+    it('refuses someone who still pays part of the bill', async () => {
+      const paying = (from_month: string, value: number) =>
+        stored(main, {
+          ...extra,
+          billing_shares: [
+            { from_month: '2026-01', kind: 'percent', value: 50 },
+            { from_month, kind: 'percent', value },
+          ],
+        });
+      paying('2027-02', 0);
+      await expect(service.remove('main', 'extra', NOW)).rejects.toThrow(
+        new ConflictException(
+          'This person pays part of the family’s bill. End their share first.',
+        ),
+      );
+      expect(Contacts.update).not.toHaveBeenCalled();
+      paying('2026-12', 0);
+      await service.remove('main', 'extra', NOW);
+      expect(Contacts.update).toHaveBeenCalledTimes(1);
     });
 
     it('refuses someone who is not in this family', async () => {
       await expect(service.remove('other', 'extra')).rejects.toThrow(
         'This person is not in the family.',
       );
+      expect(Contacts.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setShare', () => {
+    const share = (
+      from_month: string,
+      value: number,
+      kind: 'percent' | 'fixed' = 'percent',
+    ) => ({ from_month, kind, value });
+    const set = (request: unknown) =>
+      service.setShare('main', 'extra', request as never, NOW);
+    const family = (own: object[], other: object[] = []) => {
+      const people = [
+        { ...extra, billing_shares: own } as Contact,
+        contact({
+          id: 'gran',
+          family_id: 'main',
+          billing_shares: other as never,
+        }),
+      ];
+      stored(main, ...people);
+      scanResolves(Contacts, people);
+    };
+
+    it('starts a share from a month', async () => {
+      await expect(set(share('2026-12', 50))).resolves.toEqual({
+        id: 'extra',
+        billing_shares: [share('2026-12', 50)],
+      });
+      expect(Contacts.update).toHaveBeenCalledWith(
+        { id: 'extra' },
+        { $SET: { billing_shares: [share('2026-12', 50)] } },
+      );
+      expect(Billing.scan).toHaveBeenCalledWith({ contact_id: { eq: 'main' } });
+    });
+
+    it('keeps earlier months and replaces everything from the month on', async () => {
+      family([
+        share('2026-09', 25),
+        share('2027-01', 30),
+        share('2027-03', 40),
+      ]);
+      const res = await set({ ...share('2027-01', 120.5, 'fixed'), junk: 1 });
+      expect(res.billing_shares).toEqual([
+        share('2026-09', 25),
+        share('2027-01', 120.5, 'fixed'),
+      ]);
+    });
+
+    it('0 ends a share, and is not stored for someone without one', async () => {
+      family([share('2026-09', 25)]);
+      expect((await set(share('2027-01', 0))).billing_shares).toEqual([
+        share('2026-09', 25),
+        share('2027-01', 0),
+      ]);
+      family([share('2027-01', 25)]);
+      expect((await set(share('2027-01', 0))).billing_shares).toEqual([]);
+      expect(Contacts.update).toHaveBeenLastCalledWith(
+        { id: 'extra' },
+        { $REMOVE: ['billing_shares'] },
+      );
+    });
+
+    it.each([
+      [undefined, 'from_month must be formatted YYYY-MM.'],
+      [share('2026-13', 5), 'from_month must be formatted YYYY-MM.'],
+      [
+        { ...share('2027-01', 5), kind: 'half' },
+        'kind must be percent or fixed.',
+      ],
+      [share('2027-01', -1), 'value must be 0 or more, to the cent.'],
+      [share('2027-01', NaN), 'value must be 0 or more, to the cent.'],
+      [share('2027-01', 33.333), 'value must be 0 or more, to the cent.'],
+      [
+        { ...share('2027-01', 5), value: '5' },
+        'value must be 0 or more, to the cent.',
+      ],
+      [
+        share('2027-01', 100.5),
+        'The percentages would add up to more than 100.',
+      ],
+    ])('refuses %j', async (request, message) => {
+      await expect(set(request)).rejects.toThrow(
+        new BadRequestException(message),
+      );
+      expect(Contacts.update).not.toHaveBeenCalled();
+    });
+
+    it('accepts any amount to the cent', async () => {
+      for (const value of [0.07, 1.1, 8.2, 33.33, 125.31, 1234.56]) {
+        await set(share('2027-01', value, 'fixed'));
+      }
+      expect(Contacts.update).toHaveBeenCalledTimes(6);
+    });
+
+    it('counts the other parents’ percentages in every month from then on', async () => {
+      family([], [share('2026-09', 50)]);
+      await set(share('2027-01', 50));
+      await expect(set(share('2027-01', 50.01))).rejects.toThrow(
+        'The percentages would add up to more than 100.',
+      );
+      // Only too much once the other parent's later share begins.
+      family([], [share('2027-04', 60)]);
+      await expect(set(share('2027-01', 50))).rejects.toThrow(
+        'The percentages would add up to more than 100.',
+      );
+      // One that ended before does not count.
+      family([], [share('2026-09', 60), share('2027-01', 0)]);
+      await set(share('2027-01', 50));
+      expect(Contacts.update).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a month that has closed', async () => {
+      await expect(set(share('2026-11', 50))).rejects.toThrow(
+        new BadRequestException(
+          'That month has closed. Start the change this month or later.',
+        ),
+      );
+    });
+
+    it('refuses a month with a payment already recorded, for any payer', async () => {
+      const paid = (period_start: string, over: object = {}) => ({
+        contact_id: 'main',
+        period_start,
+        paid: true,
+        ...over,
+      });
+      scanResolves(Billing, [
+        paid('2026-12-01'),
+        paid('2027-01-15', { payer_id: 'gran' }),
+        paid('2027-02-01', { paid: false }),
+        { id: 'stmt#main#2026-11', contact_id: 'main' },
+      ]);
+      await expect(set(share('2026-12', 50))).rejects.toThrow(
+        new ConflictException(
+          'A payment is already recorded for January 2027. Start the change in a later month.',
+        ),
+      );
+      expect(Contacts.update).not.toHaveBeenCalled();
+      await set(share('2027-02', 50));
+      expect(Contacts.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses someone who is not in this family', async () => {
+      await expect(
+        service.setShare('other', 'extra', share('2027-01', 50), NOW),
+      ).rejects.toThrow('This person is not in the family.');
+    });
+
+    it('rejects when the payments cannot be read', async () => {
+      scanRejects(Billing, new Error('scan boom'));
+      await expect(set(share('2027-01', 50))).rejects.toThrow('scan boom');
       expect(Contacts.update).not.toHaveBeenCalled();
     });
   });

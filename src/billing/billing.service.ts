@@ -8,8 +8,13 @@ import {
 @Injectable()
 export class BillingService {
   /** Deterministic id so a contact's period record is idempotently upsertable. */
-  static recordId(contactId: string, periodStart: string): string {
-    return `${contactId}#${periodStart}`;
+  static recordId(
+    contactId: string,
+    periodStart: string,
+    payerId?: string,
+  ): string {
+    const family = `${contactId}#${periodStart}`;
+    return payerId ? `${family}#${payerId}` : family;
   }
 
   /** Frozen statements and job locks share the table but are not records. */
@@ -224,13 +229,26 @@ export class BillingService {
   /**
    * Creates or overwrites a contact's billing record for a period. The full
    * intended state (amount + paid status) is supplied by the caller; the
-   * deterministic id makes this a safe PutItem upsert.
+   * deterministic id makes this a safe PutItem upsert. With a `payer_id` it is
+   * that extra parent's payment; the main parent's is the family's own record.
    */
   async upsertBillingRecord(record: BillingRecord) {
-    const id = BillingService.recordId(record.contact_id, record.period_start);
+    const payerId =
+      record.payer_id === record.contact_id ? undefined : record.payer_id;
+    if (payerId && typeof record.amount_override === 'number') {
+      throw new BadRequestException(
+        'An override is set on the family’s amount.',
+      );
+    }
+    const id = BillingService.recordId(
+      record.contact_id,
+      record.period_start,
+      payerId,
+    );
     const attributes: Record<string, unknown> = {
       id,
       contact_id: record.contact_id,
+      payer_id: payerId,
       period_start: record.period_start,
       cycle: record.cycle,
       amount: record.amount,

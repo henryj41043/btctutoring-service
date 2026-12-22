@@ -21,6 +21,7 @@ import {
   Statement,
 } from './statement-engine';
 import { easternDateKey } from './eastern-time';
+import { payersOf } from './bill-split';
 
 export interface FreezeResult {
   month: string;
@@ -159,6 +160,7 @@ export class StatementService {
       parsed.year,
       parsed.month,
       catalog,
+      payersOf(contactId, contacts as unknown as Contact[], month),
     );
     if (!statement) {
       this.logger.warn(
@@ -284,6 +286,11 @@ export class StatementService {
       parsed.year,
       parsed.month,
       catalog,
+      payersOf(
+        draft.contact_id,
+        contacts as unknown as Contact[],
+        request.month,
+      ),
     );
   }
 }

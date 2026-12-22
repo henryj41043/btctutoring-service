@@ -611,15 +611,21 @@ describe('ContactsService', () => {
     });
 
     it('never takes a link from the ordinary create or save', async () => {
-      const sneaky = sampleContact({ family_id: 'x', relationship: 'y' });
+      const sneaky = sampleContact({
+        family_id: 'x',
+        relationship: 'y',
+        billing_shares: [{ from_month: '2026-01', kind: 'percent', value: 50 }],
+      });
       await service.createContact(sneaky);
       expect(saved()).not.toHaveProperty('family_id');
+      expect(saved()).not.toHaveProperty('billing_shares');
       expect(saved()).not.toHaveProperty('relationship');
 
       scanResolves(Model, []);
       await service.updateContact(sneaky);
       const written = Model.update.mock.calls.at(-1)![1] as object;
       expect(written).not.toHaveProperty('family_id');
+      expect(written).not.toHaveProperty('billing_shares');
       expect(written).not.toHaveProperty('relationship');
     });
   });
@@ -627,7 +633,40 @@ describe('ContactsService', () => {
   describe('deleteContact', () => {
     beforeEach(() => {
       Model.delete.mockReset();
+      Model.get.mockReset();
+      Model.get.mockResolvedValue({ id: 'contact-1' });
       scanResolves(Model, []);
+    });
+
+    it('refuses an extra parent who still pays part of the bill', async () => {
+      const shares = (value: number) => [
+        { from_month: '2020-01', kind: 'percent', value },
+      ];
+      Model.get.mockResolvedValue({
+        id: 'contact-1',
+        family_id: 'main',
+        billing_shares: shares(50),
+      });
+      await expect(service.deleteContact('contact-1')).rejects.toThrow(
+        'This person pays part of the family’s bill. End their share first.',
+      );
+      expect(Model.delete).not.toHaveBeenCalled();
+      Model.get.mockResolvedValue({
+        id: 'contact-1',
+        family_id: 'main',
+        billing_shares: shares(0),
+      });
+      Model.delete.mockResolvedValue(undefined);
+      await service.deleteContact('contact-1');
+      expect(Model.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it('deletes nothing when the contact cannot be read', async () => {
+      Model.get.mockRejectedValue(new Error('get boom'));
+      await expect(service.deleteContact('contact-1')).rejects.toThrow(
+        'get boom',
+      );
+      expect(Model.delete).not.toHaveBeenCalled();
     });
 
     it('refuses while parents or guardians are linked to them', async () => {

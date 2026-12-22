@@ -17,6 +17,7 @@ import {
 } from './package-config';
 import { GROUP_MONTHLY_FEE, siblingDiscountedTotal } from './billing-amount';
 import { dateKey, dayBefore, keyOf } from './eastern-time';
+import { BillPayer, payersOf, splitAmounts } from './bill-split';
 import { addDays, billingMonthOf, billingSpan, weekOf } from './billing-weeks';
 
 export { dateKey, dayBefore, keyOf };
@@ -117,6 +118,17 @@ export function cycleOf(cycle: string | undefined | null): BillingCycle {
   return 'monthly';
 }
 
+/** One parent's part of a due, when the bill is divided. */
+export interface DuePart {
+  contact_id: string;
+  name: string;
+  /** The main parent: they pay what the others do not. */
+  primary: boolean;
+  amount: number;
+  paid: boolean;
+  paid_date?: string;
+}
+
 export interface StatementDue {
   day: number;
   /** 'YYYY-MM-DD' — the per-date billing record key. */
@@ -127,9 +139,12 @@ export interface StatementDue {
   override: number | null;
   /** The amount actually due: the override when set, else derived. */
   amount: number;
+  /** A divided due is paid once everyone who owes a part has paid it. */
   paid: boolean;
   paid_date?: string;
   invoice_number?: string;
+  /** Who pays what, main parent first; absent when the bill is not divided. */
+  parts?: DuePart[];
 }
 
 export interface Statement {
@@ -157,6 +172,8 @@ export interface Statement {
   /** Every flag present on the statement's lines. */
   flags: LineFlag[];
   needs_attention: boolean;
+  /** The extra parents who pay part of the bill; absent when it is not divided. */
+  payers?: BillPayer[];
   /** Set once the month has closed: the statement no longer recalculates. */
   frozen_at?: string;
   /** A month from before Billing v2: totals from the billing records, no lines. */
@@ -620,7 +637,7 @@ export function studentNeedsAttention(
  * (client 2026-10-13): it shows on the Billing page, flagged 'no_charge'.
  * Order of operations: price → proration → student discount → sibling
  * discount (3+ packaged students) → flat group fee → semi-monthly split →
- * per-date override.
+ * per-date override → division between the parents who pay (`payers`).
  */
 export function buildStatement(
   contact: Contact,
@@ -629,6 +646,7 @@ export function buildStatement(
   year: number,
   month: number,
   catalog: PackageCatalog,
+  payers: BillPayer[] = [],
 ): Statement | null {
   const billable = students.filter(
     (s) => s.contact_id === contact.id && isBillableInMonth(s, year, month),
@@ -745,6 +763,7 @@ export function buildStatement(
       needs_attention:
         weekdayMissing ||
         packaged.some((s) => studentNeedsAttention(s, catalog)),
+      ...(payers.length > 0 ? { payers } : {}),
     },
     records,
   );
@@ -805,7 +824,8 @@ export function weeklyDues(
  * Lays the per-date billing records over a statement's dues: the paid state,
  * paid date, invoice number and the admin's override. The calculated amounts
  * are never touched, so this is safe on a FROZEN statement too — a month
- * that closed can still be marked paid or corrected with an override.
+ * that closed can still be marked paid or corrected with an override. A
+ * divided bill is divided here, by the payers stored on the statement.
  */
 export function applyRecords(
   statement: Statement,
@@ -814,6 +834,7 @@ export function applyRecords(
   const dues: StatementDue[] = statement.dues.map((due) => {
     const record = records.find(
       (r) =>
+        !r.payer_id &&
         r.contact_id === statement.contact_id &&
         r.period_start === due.period_start,
     );
@@ -833,11 +854,56 @@ export function applyRecords(
     if (record?.invoice_number) merged.invoice_number = record.invoice_number;
     return merged;
   });
+  const payers = statement.payers ?? [];
+  if (payers.length > 0) {
+    const split = splitAmounts(
+      dues.map((d) => d.amount),
+      payers,
+    );
+    dues.forEach((due, i) => divideDue(due, split[i], statement, records));
+  }
   return {
     ...statement,
     dues,
     total_due: round2(dues.reduce((sum, d) => sum + d.amount, 0)),
   };
+}
+
+/** Adds each parent's part, with their own payment, to a due. */
+function divideDue(
+  due: StatementDue,
+  [mainAmount, ...amounts]: number[],
+  statement: Statement,
+  records: BillingRecord[],
+): void {
+  const main: DuePart = {
+    contact_id: statement.contact_id,
+    name: statement.contact_name,
+    primary: true,
+    amount: mainAmount,
+    paid: due.paid,
+  };
+  if (due.paid_date) main.paid_date = due.paid_date;
+  const others = statement.payers!.map((payer, i): DuePart => {
+    const record = records.find(
+      (r) =>
+        r.payer_id === payer.contact_id &&
+        r.contact_id === statement.contact_id &&
+        r.period_start === due.period_start,
+    );
+    const part: DuePart = {
+      contact_id: payer.contact_id,
+      name: payer.name,
+      primary: false,
+      amount: amounts[i],
+      paid: record?.paid ?? false,
+    };
+    if (record?.paid_date) part.paid_date = record.paid_date;
+    return part;
+  });
+  due.parts = [main, ...others];
+  const owed = due.parts.filter((p) => p.amount > 0);
+  if (owed.length > 0) due.paid = owed.every((p) => p.paid);
 }
 
 /**
@@ -854,6 +920,7 @@ export function buildLegacyStatement(
   const own = records
     .filter(
       (r) =>
+        !r.payer_id &&
         r.contact_id === contact.id &&
         typeof r.period_start === 'string' &&
         r.period_start.slice(0, 7) === month &&
@@ -924,6 +991,7 @@ export function buildStatements(
       year,
       month,
       catalog,
+      payersOf(contact.id, contacts, `${year}-${pad(month + 1)}`),
     );
     if (statement) statements.push(statement);
   }

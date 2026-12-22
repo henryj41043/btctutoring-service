@@ -6,6 +6,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import type { BillingShare } from './guardian.model';
 
 export class AvailabilityBlock {
   @IsArray()
@@ -58,6 +59,8 @@ export class Contact {
    */
   family_id?: string;
   relationship?: string;
+  /** What this extra parent pays of the family's bill, by month. */
+  billing_shares?: BillingShare[];
   service: string;
   status?: string;
   monthly_charge?: number;

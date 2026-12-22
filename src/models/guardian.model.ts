@@ -4,6 +4,17 @@
  * guardian is a contact of their own whose `family_id` names the main one.
  */
 
+/**
+ * What an extra parent pays of the family's bill from a month on ('YYYY-MM'):
+ * a percentage of it, or a fixed amount a month. The share in force is the
+ * latest one not after the month; a value of 0 ends it.
+ */
+export class BillingShare {
+  from_month: string;
+  kind: 'percent' | 'fixed';
+  value: number;
+}
+
 /** The link stored on an extra parent's contact. */
 export interface FamilyLink {
   family_id: string;
@@ -33,4 +44,6 @@ export interface GuardianView {
   email: string;
   phone_number: string;
   relationship: string;
+  /** Oldest first; empty when they pay no part of the bill. */
+  billing_shares: BillingShare[];
 }

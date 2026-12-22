@@ -414,4 +414,47 @@ describe('StatementService', () => {
       await expect(service.freezeMonth('2026-08', NOW)).rejects.toThrow('boom');
     });
   });
+
+  describe('a bill divided between parents', () => {
+    const will = {
+      id: 'c-2',
+      first_name: 'Will',
+      family_id: 'c-1',
+      billing_shares: [{ from_month: '2026-08', kind: 'percent', value: 50 }],
+    };
+    beforeEach(() => contacts.getContacts.mockResolvedValue([robin, will]));
+    const partsOf = (json: string) =>
+      (
+        JSON.parse(json) as { dues: { parts: { amount: number }[] }[] }
+      ).dues[0].parts.map((p) => p.amount);
+
+    it('is divided in the month, the preview, the freeze and the re-freeze', async () => {
+      const [statement] = await service.getStatements('2026-09', NOW);
+      expect(statement.dues[0].parts!.map((p) => p.amount)).toEqual([
+        136.5, 136.5,
+      ]);
+      const preview = await service.previewStatement({
+        month: '2026-09',
+        student: pat,
+      });
+      expect(preview!.payers).toHaveLength(1);
+
+      await service.freezeMonth('2026-08', NOW);
+      expect(
+        partsOf(
+          billing.createFrozenStatementIfAbsent.mock.calls[0][0].statement,
+        ),
+      ).toEqual([136.5, 136.5]);
+
+      billing.replaceFrozenStatement.mockResolvedValue(undefined);
+      await service.refreezeFamily('2026-08', 'c-1', NOW);
+      expect(
+        partsOf(billing.replaceFrozenStatement.mock.calls[0][0].statement),
+      ).toEqual([136.5, 136.5]);
+      await service.refreezeFamily('2026-07', 'c-1', NOW);
+      expect(
+        billing.replaceFrozenStatement.mock.calls[1][0].statement,
+      ).not.toContain('payers');
+    });
+  });
 });

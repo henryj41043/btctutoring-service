@@ -7,14 +7,28 @@ import {
 } from '@nestjs/common';
 import { ContactsModel } from '../models/contacts.model';
 import { StudentsModel } from '../models/students.model';
+import { BillingModel } from '../models/billing.model';
+import { BillingRecord } from '../models/billing-record.model';
 import { Contact } from '../models/contact.model';
 import {
   AddGuardianRequest,
+  BillingShare,
   FamilyLink,
   GuardianView,
   UpdateGuardianRequest,
 } from '../models/guardian.model';
-import { ContactsService, HAS_LINKED_PARENTS } from './contacts.service';
+import {
+  hasShareFrom,
+  percentTotal,
+  shareInForce,
+} from '../billing/bill-split';
+import { easternDateKey } from '../billing/eastern-time';
+import { parseMonth } from '../billing/statement-engine';
+import {
+  ContactsService,
+  HAS_LINKED_PARENTS,
+  PAYS_A_SHARE,
+} from './contacts.service';
 
 const TUTORING = 'Tutoring';
 /** Staff and applicants: never part of a family. */
@@ -29,6 +43,14 @@ const reject = (error: Error) => {
 const text = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
 
+/** 'YYYY-MM' as 'January 2027'. */
+const monthName = (month: string): string =>
+  new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
 /** Links extra parents and guardians to a family (see guardian.model). */
 @Injectable()
 export class GuardiansService {
@@ -36,10 +58,7 @@ export class GuardiansService {
 
   /** The extra parents of a family, by name. */
   async list(mainId: string): Promise<GuardianView[]> {
-    const linked = (await ContactsModel.scan({ family_id: { eq: mainId } })
-      .all()
-      .exec()
-      .catch(reject)) as unknown as Contact[];
+    const linked = await this.linkedTo(mainId);
     const name = (g: GuardianView) => `${g.first_name} ${g.last_name}`;
     return linked
       .map((c) => ({
@@ -49,6 +68,7 @@ export class GuardiansService {
         email: text(c.email),
         phone_number: text(c.phone_number),
         relationship: text(c.relationship),
+        billing_shares: this.sharesOf(c),
       }))
       .sort((a, b) => name(a).localeCompare(name(b)));
   }
@@ -106,14 +126,127 @@ export class GuardiansService {
     return { id: guardianId };
   }
 
-  /** Takes someone out of the family; their contact stays. */
-  async remove(mainId: string, guardianId: string): Promise<{ id: string }> {
-    await this.assertInFamily(mainId, guardianId);
+  /**
+   * Sets what someone pays of the family's bill from a month on, replacing
+   * anything planned for that month or later. Earlier months keep the share
+   * they were billed with, so a month that has closed, or that anyone has
+   * already paid towards, cannot be changed.
+   */
+  async setShare(
+    mainId: string,
+    guardianId: string,
+    request: BillingShare,
+    now: Date = new Date(),
+  ): Promise<{ id: string; billing_shares: BillingShare[] }> {
+    const guardian = await this.assertInFamily(mainId, guardianId);
+    const share = this.validShare(request);
+    const from = share.from_month;
+    if (from < easternDateKey(now).slice(0, 7)) {
+      throw new BadRequestException(
+        'That month has closed. Start the change this month or later.',
+      );
+    }
+    const shares = this.sharesOf(guardian).filter((s) => s.from_month < from);
+    if (share.value > 0 || shareInForce(shares, from)) shares.push(share);
+
+    const others = (await this.linkedTo(mainId))
+      .filter((c) => c.id !== guardianId)
+      .map((c) => this.sharesOf(c));
+    this.assertPercentages([shares, ...others], from);
+    await this.assertUnpaidFrom(mainId, from);
+
     await ContactsModel.update(
       { id: guardianId },
-      { $REMOVE: ['family_id', 'relationship'] },
+      shares.length > 0
+        ? { $SET: { billing_shares: shares } }
+        : { $REMOVE: ['billing_shares'] },
+    ).catch(reject);
+    return { id: guardianId, billing_shares: shares };
+  }
+
+  /** Takes someone out of the family; their contact stays. */
+  async remove(
+    mainId: string,
+    guardianId: string,
+    now: Date = new Date(),
+  ): Promise<{ id: string }> {
+    const guardian = await this.assertInFamily(mainId, guardianId);
+    const thisMonth = easternDateKey(now).slice(0, 7);
+    if (hasShareFrom(guardian.billing_shares, thisMonth)) {
+      throw new ConflictException(PAYS_A_SHARE);
+    }
+    await ContactsModel.update(
+      { id: guardianId },
+      { $REMOVE: ['family_id', 'relationship', 'billing_shares'] },
     ).catch(reject);
     return { id: guardianId };
+  }
+
+  private async linkedTo(mainId: string): Promise<Contact[]> {
+    return (await ContactsModel.scan({ family_id: { eq: mainId } })
+      .all()
+      .exec()
+      .catch(reject)) as unknown as Contact[];
+  }
+
+  /** Someone's shares, oldest first. */
+  private sharesOf(contact: Contact): BillingShare[] {
+    return (contact.billing_shares ?? [])
+      .map(({ from_month, kind, value }) => ({ from_month, kind, value }))
+      .sort((a, b) => a.from_month.localeCompare(b.from_month));
+  }
+
+  private validShare(request: BillingShare): BillingShare {
+    const { from_month, kind, value } = request ?? {};
+    if (!parseMonth(from_month)) {
+      throw new BadRequestException('from_month must be formatted YYYY-MM.');
+    }
+    if (kind !== 'percent' && kind !== 'fixed') {
+      throw new BadRequestException('kind must be percent or fixed.');
+    }
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      Number(value.toFixed(2)) !== value
+    ) {
+      throw new BadRequestException('value must be 0 or more, to the cent.');
+    }
+    return { from_month, kind, value };
+  }
+
+  /** From `from` on, no month may give away more than the whole bill. */
+  private assertPercentages(family: BillingShare[][], from: string): void {
+    const months = family
+      .flat()
+      .map((s) => s.from_month)
+      .filter((month) => month > from);
+    for (const month of [from, ...months]) {
+      const inForce = family
+        .map((shares) => shareInForce(shares, month))
+        .filter((s): s is BillingShare => s !== null);
+      if (percentTotal(inForce) > 100) {
+        throw new BadRequestException(
+          'The percentages would add up to more than 100.',
+        );
+      }
+    }
+  }
+
+  private async assertUnpaidFrom(mainId: string, from: string): Promise<void> {
+    const records = (await BillingModel.scan({ contact_id: { eq: mainId } })
+      .all()
+      .exec()
+      .catch(reject)) as unknown as BillingRecord[];
+    const paid = records
+      .filter((r) => r.paid && r.period_start >= `${from}-01`)
+      .map((r) => r.period_start.slice(0, 7))
+      .sort();
+    if (paid.length > 0) {
+      throw new ConflictException(
+        `A payment is already recorded for ${monthName(paid[paid.length - 1])}. Start the change in a later month.`,
+      );
+    }
   }
 
   private relationshipOf(value: unknown): string {
@@ -188,10 +321,11 @@ export class GuardiansService {
   private async assertInFamily(
     mainId: string,
     guardianId: string,
-  ): Promise<void> {
+  ): Promise<Contact> {
     const guardian = await this.find(guardianId);
     if (guardian?.family_id !== mainId) {
       throw new NotFoundException('This person is not in the family.');
     }
+    return guardian;
   }
 }

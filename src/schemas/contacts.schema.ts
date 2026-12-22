@@ -19,6 +19,15 @@ export const ContactsSchema = new dynamoose.Schema({
   // guardian.model). Absent on the main parent and on everyone else.
   family_id: String,
   relationship: String,
+  billing_shares: {
+    type: Array,
+    schema: [
+      {
+        type: Object,
+        schema: { from_month: String, kind: String, value: Number },
+      },
+    ],
+  },
   service: String,
   status: String,
   monthly_charge: Number,

@@ -11,6 +11,7 @@ describe('GuardiansController', () => {
     list: jest.fn(),
     add: jest.fn(),
     update: jest.fn(),
+    setShare: jest.fn(),
     remove: jest.fn(),
   };
   const controller = new GuardiansController(
@@ -29,7 +30,15 @@ describe('GuardiansController', () => {
     await expect(controller.list(admin, 'm')).resolves.toEqual([{ id: 'g' }]);
     await controller.add(admin, 'm', { first_name: 'A' });
     await controller.update(admin, 'm', 'g', { relationship: 'Aunt' });
+    const share = {
+      from_month: '2027-01',
+      kind: 'percent' as const,
+      value: 50,
+    };
+    await controller.setShare(admin, 'm', 'g', share);
     await controller.remove(admin, 'm', 'g');
+
+    expect(service.setShare).toHaveBeenCalledWith('m', 'g', share);
 
     expect(service.list).toHaveBeenCalledWith('m');
     expect(service.add).toHaveBeenCalledWith('m', { first_name: 'A' });
@@ -52,6 +61,9 @@ describe('GuardiansController', () => {
       await expect(controller.update(req, 'm', 'g', {})).rejects.toThrow(
         ForbiddenException,
       );
+      await expect(
+        controller.setShare(req, 'm', 'g', {} as never),
+      ).rejects.toThrow(ForbiddenException);
       await expect(controller.remove(req, 'm', 'g')).rejects.toThrow(
         ForbiddenException,
       );

@@ -96,6 +96,50 @@ describe('BillingService', () => {
       });
     });
 
+    it('keeps an extra payer’s payment on a row of their own', async () => {
+      Model.__save.mockResolvedValue(undefined);
+      await expect(
+        service.upsertBillingRecord({ ...sampleRecord(), payer_id: 'p-1' }),
+      ).resolves.toEqual({
+        id: 'contact-1#2026-07-01#p-1',
+        message: 'Billing record saved.',
+      });
+      expect((Model as jest.Mock).mock.calls.at(-1)![0]).toEqual(
+        expect.objectContaining({
+          id: 'contact-1#2026-07-01#p-1',
+          contact_id: 'contact-1',
+          payer_id: 'p-1',
+        }),
+      );
+    });
+
+    it('the main parent’s payment is the family’s own record', async () => {
+      Model.__save.mockResolvedValue(undefined);
+      await expect(
+        service.upsertBillingRecord({
+          ...sampleRecord(),
+          payer_id: 'contact-1',
+        }),
+      ).resolves.toEqual(
+        expect.objectContaining({ id: 'contact-1#2026-07-01' }),
+      );
+      expect('payer_id' in (Model as jest.Mock).mock.calls.at(-1)![0]).toBe(
+        false,
+      );
+    });
+
+    it('refuses an override on a payer’s row: it belongs to the family', async () => {
+      Model.__save.mockClear();
+      await expect(
+        service.upsertBillingRecord({
+          ...sampleRecord(),
+          payer_id: 'p-1',
+          amount_override: 5,
+        }),
+      ).rejects.toThrow('An override is set on the family’s amount.');
+      expect(Model.__save).not.toHaveBeenCalled();
+    });
+
     it('rejects when save fails', async () => {
       Model.__save.mockRejectedValue(new Error('save boom'));
       await expect(service.upsertBillingRecord(sampleRecord())).rejects.toThrow(

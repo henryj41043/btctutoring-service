@@ -2257,3 +2257,153 @@ describe('buildLegacyStatement', () => {
     ).toBe('Reed');
   });
 });
+
+describe('a bill divided between parents', () => {
+  const dad = (over: Partial<Contact> = {}): Contact =>
+    contact({
+      id: 'c-2',
+      first_name: 'Will',
+      last_name: 'King',
+      family_id: 'c-1',
+      billing_shares: [{ from_month: '2026-09', kind: 'percent', value: 50 }],
+      ...over,
+    });
+  const record = (over: Partial<BillingRecord>): BillingRecord =>
+    ({
+      contact_id: 'c-1',
+      period_start: '2026-09-01',
+      cycle: 'monthly',
+      amount: 273,
+      paid: false,
+      ...over,
+    }) as BillingRecord;
+  const build = (records: BillingRecord[] = [], extra = dad(), month = SEP) =>
+    buildStatements(
+      [contact(), extra],
+      [student()],
+      records,
+      Y,
+      month,
+      catalog,
+    );
+
+  it('is one statement for the family, with each payer’s part', () => {
+    const [statement, ...rest] = build();
+    expect(rest).toEqual([]);
+    expect(statement.total_due).toBe(273);
+    expect(statement.payers).toEqual([
+      { contact_id: 'c-2', name: 'Will King', kind: 'percent', value: 50 },
+    ]);
+    expect(statement.dues[0]).toEqual(
+      expect.objectContaining({
+        amount: 273,
+        paid: false,
+        parts: [
+          {
+            contact_id: 'c-1',
+            name: 'Robin Reed',
+            primary: true,
+            amount: 136.5,
+            paid: false,
+          },
+          {
+            contact_id: 'c-2',
+            name: 'Will King',
+            primary: false,
+            amount: 136.5,
+            paid: false,
+          },
+        ],
+      }),
+    );
+  });
+
+  it('without a share in force the statement is exactly what it was', () => {
+    const [plain] = buildStatements(
+      [contact()],
+      [student()],
+      [],
+      Y,
+      SEP,
+      catalog,
+    );
+    expect(build([], dad({ billing_shares: undefined }))).toEqual([plain]);
+    expect(
+      build(
+        [],
+        dad({
+          billing_shares: [
+            { from_month: '2026-10', kind: 'percent', value: 50 },
+          ],
+        }),
+      ),
+    ).toEqual([plain]);
+    expect('payers' in plain).toBe(false);
+    expect('parts' in plain.dues[0]).toBe(false);
+  });
+
+  it('each part has its own payment, and the due is paid when all are', () => {
+    const main = record({ paid: true, paid_date: '2026-09-02' });
+    const extra = record({
+      payer_id: 'c-2',
+      amount: 136.5,
+      paid: true,
+      paid_date: '2026-09-03',
+    });
+    const paidOf = (records: BillingRecord[]) => {
+      const due = build(records)[0].dues[0];
+      return [due.paid, ...due.parts!.map((p) => p.paid_date ?? p.paid)];
+    };
+    expect(paidOf([main])).toEqual([false, '2026-09-02', false]);
+    // The payer's row comes first: it must not be read as the family's own.
+    expect(paidOf([extra])).toEqual([false, false, '2026-09-03']);
+    expect(paidOf([extra, main])).toEqual([true, '2026-09-02', '2026-09-03']);
+  });
+
+  it('a payer’s row never stands in for the family’s record', () => {
+    const [statement] = build(
+      [record({ payer_id: 'c-2', paid: true, amount_override: 5 })],
+      dad({ billing_shares: undefined }),
+    );
+    expect(statement.dues[0].paid).toBe(false);
+    expect(statement.dues[0].override).toBeNull();
+  });
+
+  it('the override is the family’s amount and is what gets divided', () => {
+    const [half] = build([record({ amount_override: 125.31 })]);
+    expect(half.dues[0].parts!.map((p) => p.amount)).toEqual([62.66, 62.65]);
+    const [free] = build([record({ amount_override: 0, paid: true })]);
+    expect(free.dues[0].parts!.map((p) => p.amount)).toEqual([0, 0]);
+    expect(free.dues[0].paid).toBe(true);
+  });
+
+  it('a parent who owes nothing does not hold the due open', () => {
+    const [statement] = build(
+      [record({ payer_id: 'c-2', paid: true })],
+      dad({
+        billing_shares: [
+          { from_month: '2026-09', kind: 'percent', value: 100 },
+        ],
+      }),
+    );
+    expect(statement.dues[0].parts!.map((p) => p.amount)).toEqual([0, 273]);
+    expect(statement.dues[0].paid).toBe(true);
+  });
+
+  it('a stored month keeps the split it was billed with', () => {
+    const stored = JSON.parse(JSON.stringify(build()[0])) as Statement;
+    const read = applyRecords(stored, [record({ amount_override: 100 })]);
+    expect(read.dues[0].parts!.map((p) => p.amount)).toEqual([50, 50]);
+    expect(read.payers).toEqual(stored.payers);
+  });
+
+  it('a legacy month is built from the family’s own records only', () => {
+    const legacy = buildLegacyStatement(
+      contact(),
+      '2026-09',
+      [record({ payer_id: 'c-2', amount: 10 }), record({ amount: 200 })],
+      'x',
+    )!;
+    expect(legacy.dues.map((d) => d.amount)).toEqual([200]);
+  });
+});

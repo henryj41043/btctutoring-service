@@ -16,6 +16,7 @@ import express from 'express';
 import { User } from '../models/user.model';
 import {
   AddGuardianRequest,
+  BillingShare,
   GuardianView,
   UpdateGuardianRequest,
 } from '../models/guardian.model';
@@ -64,6 +65,19 @@ export class GuardiansController {
   ): Promise<{ id: string }> {
     this.assertAdmin(req);
     return this.guardians.update(id, guardianId, body);
+  }
+
+  /** What this parent pays of the family's bill from a month on (0 = nothing). */
+  @Put(':guardianId/share')
+  @UseGuards(AuthGuard('jwt'))
+  async setShare(
+    @Request() req: express.Request,
+    @Param('id') id: string,
+    @Param('guardianId') guardianId: string,
+    @Body() share: BillingShare,
+  ): Promise<{ id: string; billing_shares: BillingShare[] }> {
+    this.assertAdmin(req);
+    return this.guardians.setShare(id, guardianId, share);
   }
 
   @Delete(':guardianId')
