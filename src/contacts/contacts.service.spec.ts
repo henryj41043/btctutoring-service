@@ -87,7 +87,7 @@ describe('ContactsService', () => {
       };
       expect(cmd.input.TableName).toBe('BTCTutoring-Contacts-Table');
       expect(cmd.input.ProjectionExpression).toBe(
-        '#id, #fn, #ln, #em, #ph, #sv, #ug, #st, #ss, #sst, #ebe, #hir, #ir',
+        '#id, #fn, #ln, #em, #ph, #sv, #ug, #st, #ss, #sst, #ebe, #hir, #ir, #fam, #rel',
       );
       expect(cmd.input.ExpressionAttributeNames).toEqual({
         '#id': 'id',
@@ -103,6 +103,8 @@ describe('ContactsService', () => {
         '#ebe': 'exclude_bulk_email',
         '#hir': 'hiring_inquiry_received',
         '#ir': 'inquiry_received',
+        '#fam': 'family_id',
+        '#rel': 'relationship',
       });
       expect(cmd.input.ExclusiveStartKey).toBeUndefined();
     });
@@ -587,7 +589,66 @@ describe('ContactsService', () => {
     });
   });
 
+  describe('family links', () => {
+    beforeEach(() => {
+      Model.mockClear();
+      Model.update.mockReset();
+      scanResolves(Model, []);
+      Model.__save.mockResolvedValue(undefined);
+      Model.update.mockResolvedValue({});
+    });
+    const saved = () => Model.mock.calls.at(-1)![0] as Record<string, unknown>;
+
+    it('saves the link a guardian is created with', async () => {
+      await service.createContact(sampleContact(), {
+        family_id: 'main',
+        relationship: 'Father',
+      });
+      expect(saved()).toMatchObject({
+        family_id: 'main',
+        relationship: 'Father',
+      });
+    });
+
+    it('never takes a link from the ordinary create or save', async () => {
+      const sneaky = sampleContact({ family_id: 'x', relationship: 'y' });
+      await service.createContact(sneaky);
+      expect(saved()).not.toHaveProperty('family_id');
+      expect(saved()).not.toHaveProperty('relationship');
+
+      scanResolves(Model, []);
+      await service.updateContact(sneaky);
+      const written = Model.update.mock.calls.at(-1)![1] as object;
+      expect(written).not.toHaveProperty('family_id');
+      expect(written).not.toHaveProperty('relationship');
+    });
+  });
+
   describe('deleteContact', () => {
+    beforeEach(() => {
+      Model.delete.mockReset();
+      scanResolves(Model, []);
+    });
+
+    it('refuses while parents or guardians are linked to them', async () => {
+      scanResolves(Model, [{ id: 'extra', family_id: 'contact-1' }]);
+      await expect(service.deleteContact('contact-1')).rejects.toThrow(
+        'This contact has parents or guardians linked to them. Remove those links first.',
+      );
+      expect(Model.scan).toHaveBeenCalledWith({
+        family_id: { eq: 'contact-1' },
+      });
+      expect(Model.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes nothing when the links cannot be checked', async () => {
+      scanRejects(Model, new Error('scan boom'));
+      await expect(service.deleteContact('contact-1')).rejects.toThrow(
+        'scan boom',
+      );
+      expect(Model.delete).not.toHaveBeenCalled();
+    });
+
     it('deletes the contact and returns a confirmation', async () => {
       Model.delete.mockResolvedValue(undefined);
 

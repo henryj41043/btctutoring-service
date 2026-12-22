@@ -52,6 +52,12 @@ export class Contact {
   @IsOptional()
   @IsString()
   zip?: string;
+  /**
+   * Set only on an extra parent or guardian: the main parent's contact id,
+   * and how they relate to the family. Written by the guardian routes alone.
+   */
+  family_id?: string;
+  relationship?: string;
   service: string;
   status?: string;
   monthly_charge?: number;

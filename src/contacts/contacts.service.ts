@@ -8,6 +8,7 @@ import {
 import { DynamoDBDocumentClient, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { ContactsModel } from '../models/contacts.model';
 import { Contact } from '../models/contact.model';
+import { FamilyLink } from '../models/guardian.model';
 import { randomUUID } from 'crypto';
 import { WEEKDAY_BY_JS_DAY } from '../sessions/session-builder';
 import { cleanAvailability } from './availability';
@@ -29,6 +30,10 @@ interface SummaryScanPage {
 
 /** The service value of an applicant (hiring pipeline) contact. */
 const EMPLOYMENT_INQUIRY = 'Employment Inquiry';
+
+/** Refusal while other parents still point at this contact. */
+export const HAS_LINKED_PARENTS =
+  'This contact has parents or guardians linked to them. Remove those links first.';
 
 @Injectable()
 export class ContactsService {
@@ -75,7 +80,7 @@ export class ContactsService {
           new ScanCommand({
             TableName: 'BTCTutoring-Contacts-Table',
             ProjectionExpression:
-              '#id, #fn, #ln, #em, #ph, #sv, #ug, #st, #ss, #sst, #ebe, #hir, #ir',
+              '#id, #fn, #ln, #em, #ph, #sv, #ug, #st, #ss, #sst, #ebe, #hir, #ir, #fam, #rel',
             ExpressionAttributeNames: {
               '#id': 'id',
               '#fn': 'first_name',
@@ -94,6 +99,9 @@ export class ContactsService {
               // column + newest-first order for employment inquiries.
               '#hir': 'hiring_inquiry_received',
               '#ir': 'inquiry_received',
+              // Extra parents: the family they belong to.
+              '#fam': 'family_id',
+              '#rel': 'relationship',
             },
             ExclusiveStartKey: lastKey,
           }),
@@ -196,7 +204,12 @@ export class ContactsService {
     }
   }
 
-  async createContact(contact: Contact) {
+  /**
+   * `link` makes the new contact an extra parent of a family. It is a
+   * separate argument so a request body can never set it (GuardiansService
+   * checks the family first).
+   */
+  async createContact(contact: Contact, link?: FamilyLink) {
     this.assertBilling(contact);
     if (contact.email && (await this.findByEmail(contact.email))) {
       throw new ConflictException('A contact with this email already exists.');
@@ -204,6 +217,7 @@ export class ContactsService {
     const newUuid: string = randomUUID();
     const newContact = new ContactsModel({
       id: newUuid,
+      ...link,
       first_name: contact.first_name,
       last_name: contact.last_name,
       email: contact.email,
@@ -394,6 +408,16 @@ export class ContactsService {
   }
 
   async deleteContact(id: string) {
+    // Deleting the main parent would leave the others in a family that no
+    // longer exists.
+    const linked = await ContactsModel.scan({ family_id: { eq: id } })
+      .all()
+      .exec()
+      .catch((error: Error) => {
+        Logger.error(error.message, error);
+        return Promise.reject(error);
+      });
+    if (linked.length > 0) throw new ConflictException(HAS_LINKED_PARENTS);
     return ContactsModel.delete({
       id: id,
     })

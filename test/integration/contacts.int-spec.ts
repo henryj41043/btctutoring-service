@@ -3,12 +3,19 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import request from 'supertest';
 import { ContactsController } from '../../src/contacts/contacts.controller';
 import { ContactsService } from '../../src/contacts/contacts.service';
+import { GuardiansController } from '../../src/contacts/guardians.controller';
+import { GuardiansService } from '../../src/contacts/guardians.service';
 import { ContactsModel } from '../../src/models/contacts.model';
+import { StudentsModel } from '../../src/models/students.model';
 import { ModelMock, scanResolves } from '../model-mock';
 import { bootIntegrationApp } from './helpers';
 
 jest.mock('../../src/models/contacts.model', () => ({
   ContactsModel: require('../model-mock').makeModelMock(),
+}));
+
+jest.mock('../../src/models/students.model', () => ({
+  StudentsModel: require('../model-mock').makeModelMock(),
 }));
 
 const Model = ContactsModel as unknown as ModelMock;
@@ -18,9 +25,10 @@ describe('Contacts (integration)', () => {
 
   beforeAll(async () => {
     app = await bootIntegrationApp({
-      controllers: [ContactsController],
+      controllers: [ContactsController, GuardiansController],
       providers: [
         ContactsService,
+        GuardiansService,
         {
           provide: DynamoDBDocumentClient,
           useValue: { send: jest.fn().mockResolvedValue({ Items: [] }) },
@@ -128,6 +136,83 @@ describe('Contacts (integration)', () => {
         availability: [{ days: 'not-an-array', start_time: 1, end_time: 2 }],
       });
     expect(res.status).toBe(400);
+  });
+
+  describe('/contacts/:id/guardians (families with several parents)', () => {
+    const rows: Record<string, object> = {
+      main: { id: 'main', first_name: 'Ada', service: 'Tutoring' },
+      other: { id: 'other', first_name: 'Will', service: 'Tutoring' },
+      linked: { id: 'linked', service: 'Tutoring', family_id: 'main' },
+    };
+    beforeEach(() => {
+      Model.get.mockReset();
+      Model.update.mockReset();
+      Model.get.mockImplementation((id: string) => Promise.resolve(rows[id]));
+      Model.update.mockResolvedValue({});
+      scanResolves(Model, []);
+      scanResolves(StudentsModel as unknown as ModelMock, []);
+    });
+
+    it('an admin links an existing contact', async () => {
+      const res = await request(server())
+        .post('/contacts/main/guardians')
+        .set('x-test-role', 'admin')
+        .send({ contact_id: 'other', relationship: 'Father' });
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ id: 'other' });
+      expect(Model.update).toHaveBeenCalledWith(
+        { id: 'other' },
+        { family_id: 'main', relationship: 'Father', service: 'Tutoring' },
+      );
+    });
+
+    it('an admin lists, edits and unlinks', async () => {
+      scanResolves(Model, [rows.linked]);
+      const list = await request(server())
+        .get('/contacts/main/guardians')
+        .set('x-test-role', 'admin');
+      expect(list.status).toBe(200);
+      expect((list.body as { id: string }[]).map((g) => g.id)).toEqual([
+        'linked',
+      ]);
+      const edit = await request(server())
+        .put('/contacts/main/guardians/linked')
+        .set('x-test-role', 'admin')
+        .send({ relationship: 'Aunt' });
+      expect(edit.status).toBe(200);
+      const unlink = await request(server())
+        .delete('/contacts/main/guardians/linked')
+        .set('x-test-role', 'admin');
+      expect(unlink.status).toBe(200);
+      expect(Model.update).toHaveBeenLastCalledWith(
+        { id: 'linked' },
+        { $REMOVE: ['family_id', 'relationship'] },
+      );
+    });
+
+    it('refuses a person who is already in the family (409)', async () => {
+      const res = await request(server())
+        .post('/contacts/main/guardians')
+        .set('x-test-role', 'admin')
+        .send({ contact_id: 'linked' });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('This person is already in the family.');
+    });
+
+    it('refuses to delete the main parent while others are linked (409)', async () => {
+      scanResolves(Model, [rows.linked]);
+      const res = await request(server())
+        .delete('/contacts/main')
+        .set('x-test-role', 'admin');
+      expect(res.status).toBe(409);
+    });
+
+    it('refuses a tutor', async () => {
+      const res = await request(server())
+        .get('/contacts/main/guardians')
+        .set('x-test-role', 'tutor');
+      expect(res.status).toBe(403);
+    });
   });
 
   describe("PUT /contacts/availability (a tutor's own availability)", () => {

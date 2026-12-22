@@ -15,6 +15,10 @@ export const ContactsSchema = new dynamoose.Schema({
   city: String,
   state: String,
   zip: String,
+  // An extra parent or guardian: the main parent's contact id (see
+  // guardian.model). Absent on the main parent and on everyone else.
+  family_id: String,
+  relationship: String,
   service: String,
   status: String,
   monthly_charge: Number,
