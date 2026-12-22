@@ -19,6 +19,8 @@ export const ContactsSchema = new dynamoose.Schema({
   // guardian.model). Absent on the main parent and on everyone else.
   family_id: String,
   relationship: String,
+  // True when this extra parent also gets the family's session notes.
+  family_emails: Boolean,
   billing_shares: {
     type: Array,
     schema: [

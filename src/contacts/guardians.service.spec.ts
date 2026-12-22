@@ -78,6 +78,7 @@ describe('GuardiansService', () => {
           phone_number: '',
           relationship: '',
           billing_shares: [],
+          family_emails: false,
         },
         {
           id: 'extra',
@@ -87,9 +88,16 @@ describe('GuardiansService', () => {
           phone_number: '5550001111',
           relationship: 'Father',
           billing_shares: [],
+          family_emails: false,
         },
       ]);
       expect(Contacts.scan).toHaveBeenCalledWith({ family_id: { eq: 'main' } });
+    });
+
+    it('says who also gets the family’s session notes', async () => {
+      scanResolves(Contacts, [{ ...extra, family_emails: true }]);
+      const [listed] = await service.list('main');
+      expect(listed.family_emails).toBe(true);
     });
 
     it('rejects when the read fails', async () => {
@@ -121,6 +129,31 @@ describe('GuardiansService', () => {
         },
         { family_id: 'main', relationship: 'Father' },
       );
+    });
+
+    it('can have the new person also get the session notes', async () => {
+      await service.add('main', { first_name: 'Will', family_emails: true });
+      expect(contacts.createContact).toHaveBeenLastCalledWith(
+        { first_name: 'Will', service: 'Tutoring' },
+        { family_id: 'main', family_emails: true },
+      );
+      await service.add('main', { first_name: 'Will', family_emails: false });
+      expect(contacts.createContact).toHaveBeenLastCalledWith(
+        { first_name: 'Will', service: 'Tutoring' },
+        { family_id: 'main' },
+      );
+    });
+
+    it('refuses a session-notes choice that is not true or false', async () => {
+      await expect(
+        service.add('main', {
+          first_name: 'Will',
+          family_emails: 'yes',
+        } as never),
+      ).rejects.toThrow(
+        new BadRequestException('family_emails must be true or false.'),
+      );
+      expect(contacts.createContact).not.toHaveBeenCalled();
     });
 
     it('leaves blank details out', async () => {
@@ -218,6 +251,14 @@ describe('GuardiansService', () => {
       });
     });
 
+    it('can have them also get the session notes', async () => {
+      await service.add('main', { contact_id: 'other', family_emails: true });
+      expect(Contacts.update).toHaveBeenCalledWith(
+        { id: 'other' },
+        { family_id: 'main', family_emails: true, service: 'Tutoring' },
+      );
+    });
+
     const refused = async (error: Error) => {
       await expect(
         service.add('main', { contact_id: 'other' }),
@@ -305,6 +346,47 @@ describe('GuardiansService', () => {
       );
     });
 
+    it('turns the session notes on and off for them', async () => {
+      await service.update('main', 'extra', { family_emails: true });
+      expect(Contacts.update).toHaveBeenLastCalledWith(
+        { id: 'extra' },
+        { $SET: { family_emails: true } },
+      );
+      await service.update('main', 'extra', { family_emails: false });
+      expect(Contacts.update).toHaveBeenLastCalledWith(
+        { id: 'extra' },
+        { $REMOVE: ['family_emails'] },
+      );
+    });
+
+    it('changes both in one write', async () => {
+      await service.update('main', 'extra', {
+        relationship: 'Aunt',
+        family_emails: false,
+      });
+      await service.update('main', 'extra', {
+        relationship: '',
+        family_emails: true,
+      });
+      expect(Contacts.update.mock.calls).toEqual([
+        [
+          { id: 'extra' },
+          { $SET: { relationship: 'Aunt' }, $REMOVE: ['family_emails'] },
+        ],
+        [
+          { id: 'extra' },
+          { $SET: { family_emails: true }, $REMOVE: ['relationship'] },
+        ],
+      ]);
+    });
+
+    it('refuses a session-notes choice that is not true or false', async () => {
+      await expect(
+        service.update('main', 'extra', { family_emails: 1 } as never),
+      ).rejects.toThrow('family_emails must be true or false.');
+      expect(Contacts.update).not.toHaveBeenCalled();
+    });
+
     it('writes nothing when no relationship is sent', async () => {
       await expect(service.update('main', 'extra', {})).resolves.toEqual({
         id: 'extra',
@@ -333,7 +415,14 @@ describe('GuardiansService', () => {
       });
       expect(Contacts.update).toHaveBeenCalledWith(
         { id: 'extra' },
-        { $REMOVE: ['family_id', 'relationship', 'billing_shares'] },
+        {
+          $REMOVE: [
+            'family_id',
+            'relationship',
+            'billing_shares',
+            'family_emails',
+          ],
+        },
       );
       expect(Contacts.delete).not.toHaveBeenCalled();
     });

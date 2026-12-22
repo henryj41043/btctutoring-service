@@ -199,15 +199,26 @@ describe('Contacts (integration)', () => {
       const edit = await request(server())
         .put('/contacts/main/guardians/linked')
         .set('x-test-role', 'admin')
-        .send({ relationship: 'Aunt' });
+        .send({ relationship: 'Aunt', family_emails: true });
       expect(edit.status).toBe(200);
+      expect(Model.update).toHaveBeenLastCalledWith(
+        { id: 'linked' },
+        { $SET: { relationship: 'Aunt', family_emails: true } },
+      );
       const unlink = await request(server())
         .delete('/contacts/main/guardians/linked')
         .set('x-test-role', 'admin');
       expect(unlink.status).toBe(200);
       expect(Model.update).toHaveBeenLastCalledWith(
         { id: 'linked' },
-        { $REMOVE: ['family_id', 'relationship', 'billing_shares'] },
+        {
+          $REMOVE: [
+            'family_id',
+            'relationship',
+            'billing_shares',
+            'family_emails',
+          ],
+        },
       );
     });
 

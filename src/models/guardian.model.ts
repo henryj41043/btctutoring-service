@@ -19,6 +19,8 @@ export class BillingShare {
 export interface FamilyLink {
   family_id: string;
   relationship?: string;
+  /** Present (true) when they also get the family's session notes. */
+  family_emails?: true;
 }
 
 /** POST /contacts/:id/guardians: link `contact_id`, or create a new person. */
@@ -29,11 +31,16 @@ export class AddGuardianRequest {
   email?: string;
   phone_number?: string;
   relationship?: string;
+  family_emails?: boolean;
 }
 
-/** PUT /contacts/:id/guardians/:guardianId; a blank relationship clears it. */
+/**
+ * PUT /contacts/:id/guardians/:guardianId; a blank relationship clears it,
+ * and only what is sent changes.
+ */
 export class UpdateGuardianRequest {
   relationship?: string;
+  family_emails?: boolean;
 }
 
 /** An extra parent as the family's page lists them. */
@@ -46,4 +53,6 @@ export interface GuardianView {
   relationship: string;
   /** Oldest first; empty when they pay no part of the bill. */
   billing_shares: BillingShare[];
+  /** Also gets the family's session notes (the main parent always does). */
+  family_emails: boolean;
 }

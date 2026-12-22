@@ -3,6 +3,7 @@ import request from 'supertest';
 import { EmailsController } from '../../src/emails/emails.controller';
 import { EmailsService } from '../../src/emails/emails.service';
 import { EmailsModel } from '../../src/models/emails.model';
+import { ContactsModel } from '../../src/models/contacts.model';
 import { ModelMock, scanResolves } from '../model-mock';
 import { bootIntegrationApp } from './helpers';
 
@@ -10,7 +11,12 @@ jest.mock('../../src/models/emails.model', () => ({
   EmailsModel: require('../model-mock').makeModelMock(),
 }));
 
+jest.mock('../../src/models/contacts.model', () => ({
+  ContactsModel: require('../model-mock').makeModelMock(),
+}));
+
 const Model = EmailsModel as unknown as ModelMock;
+const Contacts = ContactsModel as unknown as ModelMock;
 
 const conversation = {
   id: 'thread-1',
@@ -41,7 +47,10 @@ describe('Emails (integration)', () => {
     await app.close();
   });
 
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Contacts.get.mockResolvedValue(undefined);
+  });
 
   const server = () => app.getHttpServer();
 
@@ -80,6 +89,21 @@ describe('Emails (integration)', () => {
       .post('/emails/thread-1/assign')
       .set('x-test-role', 'admin')
       .send({ contact_id: 'c-1' });
+    expect(res.status).toBeLessThan(300);
+    expect(Model.update).toHaveBeenCalledWith(
+      { id: 'thread-1' },
+      expect.objectContaining({ contact_id: 'c-1', status: 'matched' }),
+    );
+  });
+
+  it('an email assigned to an extra parent is filed under the family', async () => {
+    Model.get.mockResolvedValue({ ...conversation, status: 'unmatched' });
+    Model.update.mockResolvedValue(conversation);
+    Contacts.get.mockResolvedValue({ id: 'c-2', family_id: 'c-1' });
+    const res = await request(server())
+      .post('/emails/thread-1/assign')
+      .set('x-test-role', 'admin')
+      .send({ contact_id: 'c-2' });
     expect(res.status).toBeLessThan(300);
     expect(Model.update).toHaveBeenCalledWith(
       { id: 'thread-1' },

@@ -61,6 +61,8 @@ export class Contact {
   relationship?: string;
   /** What this extra parent pays of the family's bill, by month. */
   billing_shares?: BillingShare[];
+  /** True when this extra parent also gets the family's session notes. */
+  family_emails?: boolean;
   service: string;
   status?: string;
   monthly_charge?: number;

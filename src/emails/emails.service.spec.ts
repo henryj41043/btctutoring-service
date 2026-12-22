@@ -5,12 +5,16 @@ import {
 } from '@nestjs/common';
 import { EmailsService } from './emails.service';
 import { EmailsModel } from '../models/emails.model';
+import { ContactsModel } from '../models/contacts.model';
 import { EmailEntry } from '../models/email-entry.model';
 import { ModelMock, scanRejects, scanResolves } from '../../test/model-mock';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 jest.mock('../models/emails.model', () => ({
   EmailsModel: require('../../test/model-mock').makeModelMock(),
+}));
+jest.mock('../models/contacts.model', () => ({
+  ContactsModel: require('../../test/model-mock').makeModelMock(),
 }));
 // getSignedUrl is a bare function (not a client method), so aws-sdk-client-mock
 // can't intercept it — module-mock it instead.
@@ -19,6 +23,7 @@ jest.mock('@aws-sdk/s3-request-presigner', () => ({
 }));
 
 const Model = EmailsModel as unknown as ModelMock;
+const Contacts = ContactsModel as unknown as ModelMock;
 const signedUrl = getSignedUrl as jest.Mock;
 
 const entry = (overrides: Partial<EmailEntry> = {}): EmailEntry =>
@@ -161,8 +166,45 @@ describe('EmailsService', () => {
     beforeEach(() => {
       jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
       jest.setSystemTime(new Date('2026-08-17T15:00:00Z'));
+      Contacts.get.mockReset();
+      Contacts.get.mockResolvedValue({ id: 'c-9' });
     });
     afterEach(() => jest.useRealTimers());
+
+    it('files an email assigned to an extra parent under their family', async () => {
+      Model.get.mockResolvedValue(
+        entry({ status: 'unmatched', contact_id: undefined }),
+      );
+      Model.update.mockResolvedValue(entry());
+      Contacts.get.mockResolvedValue({ id: 'c-9', family_id: 'c-main' });
+      await service.assignEmail('hash-1', 'c-9', 'admin-user');
+      expect(Contacts.get).toHaveBeenCalledWith('c-9');
+      expect(Model.update).toHaveBeenCalledWith(
+        { id: 'hash-1' },
+        expect.objectContaining({ contact_id: 'c-main', status: 'matched' }),
+      );
+    });
+
+    it('still files on a contact that cannot be found', async () => {
+      Model.get.mockResolvedValue(entry({ status: 'unmatched' }));
+      Model.update.mockResolvedValue(entry());
+      Contacts.get.mockResolvedValue(undefined);
+      await service.assignEmail('hash-1', 'c-gone', 'admin-user');
+      expect(Model.update).toHaveBeenCalledWith(
+        { id: 'hash-1' },
+        expect.objectContaining({ contact_id: 'c-gone' }),
+      );
+    });
+
+    it('propagates a failed contact lookup without updating', async () => {
+      Model.get.mockResolvedValue(entry({ status: 'unmatched' }));
+      Model.update.mockReset();
+      Contacts.get.mockRejectedValue(new Error('contacts down'));
+      await expect(
+        service.assignEmail('hash-1', 'c-9', 'admin'),
+      ).rejects.toThrow('contacts down');
+      expect(Model.update).not.toHaveBeenCalled();
+    });
 
     it('re-assigns an already-matched entry to a different contact (the Move action)', async () => {
       // A tutor's email auto-filed on the TUTOR's page moves to the family's.

@@ -69,6 +69,7 @@ export class GuardiansService {
         phone_number: text(c.phone_number),
         relationship: text(c.relationship),
         billing_shares: this.sharesOf(c),
+        family_emails: c.family_emails === true,
       }))
       .sort((a, b) => name(a).localeCompare(name(b)));
   }
@@ -82,6 +83,9 @@ export class GuardiansService {
     const link: FamilyLink = {
       family_id: mainId,
       ...(relationship ? { relationship } : {}),
+      ...(this.familyEmailsOf(request?.family_emails)
+        ? { family_emails: true }
+        : {}),
     };
     await this.assertMainParent(mainId);
     if (request?.contact_id) {
@@ -114,14 +118,24 @@ export class GuardiansService {
     request: UpdateGuardianRequest,
   ): Promise<{ id: string }> {
     await this.assertInFamily(mainId, guardianId);
+    // A cleared value is removed, not stored blank or false.
+    const set: Partial<Contact> = {};
+    const remove: string[] = [];
     if (request?.relationship !== undefined) {
       const relationship = this.relationshipOf(request.relationship);
-      await ContactsModel.update(
-        { id: guardianId },
-        relationship
-          ? { $SET: { relationship } }
-          : { $REMOVE: ['relationship'] },
-      ).catch(reject);
+      if (relationship) set.relationship = relationship;
+      else remove.push('relationship');
+    }
+    if (request?.family_emails !== undefined) {
+      if (this.familyEmailsOf(request.family_emails)) set.family_emails = true;
+      else remove.push('family_emails');
+    }
+    const changes = {
+      ...(Object.keys(set).length > 0 ? { $SET: set } : {}),
+      ...(remove.length > 0 ? { $REMOVE: remove } : {}),
+    };
+    if (Object.keys(changes).length > 0) {
+      await ContactsModel.update({ id: guardianId }, changes).catch(reject);
     }
     return { id: guardianId };
   }
@@ -177,7 +191,14 @@ export class GuardiansService {
     }
     await ContactsModel.update(
       { id: guardianId },
-      { $REMOVE: ['family_id', 'relationship', 'billing_shares'] },
+      {
+        $REMOVE: [
+          'family_id',
+          'relationship',
+          'billing_shares',
+          'family_emails',
+        ],
+      },
     ).catch(reject);
     return { id: guardianId };
   }
@@ -260,6 +281,14 @@ export class GuardiansService {
       );
     }
     return relationship;
+  }
+
+  /** Whether they also get the family's session notes; absent means no. */
+  private familyEmailsOf(value: unknown): boolean {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new BadRequestException('family_emails must be true or false.');
+    }
+    return value === true;
   }
 
   private async find(id: string): Promise<Contact | undefined> {

@@ -153,13 +153,21 @@ export class SessionsService {
     if (!student?.contact_id) {
       throw new NotFoundException('No family contact for this student.');
     }
+    const reject = (err: Error) => {
+      Logger.error(err.message, err);
+      return Promise.reject(err);
+    };
     const contact = (await ContactsModel.get(student.contact_id).catch(
-      (err: Error) => {
-        Logger.error(err.message, err);
-        return Promise.reject(err);
-      },
+      reject,
     )) as unknown as Contact | undefined;
-    if (!contact?.email) {
+    const extraParents = (await ContactsModel.scan({
+      family_id: { eq: student.contact_id },
+    })
+      .all()
+      .exec()
+      .catch(reject)) as unknown as Contact[];
+    const recipients = this.notesRecipients(contact, extraParents);
+    if (recipients.length === 0) {
       throw new NotFoundException('The family contact has no email address.');
     }
 
@@ -170,35 +178,43 @@ export class SessionsService {
       day: 'numeric',
       year: 'numeric',
     }).format(new Date(session.start_datetime));
-    // Branded HTML (logo, brand colours) + a plain-text alternative built
-    // from the same parts; the notes are escaped, line breaks preserved.
-    const body = brandedEmail({
-      title: `Session notes for ${studentName}`,
-      greeting: `Hi ${contact.first_name || 'there'},`,
-      intro:
-        `Here are the notes from ${studentName}'s session on ${sessionDate}` +
-        `${session.tutor_name ? ` with ${session.tutor_name}` : ''}:`,
-      body: notes,
-    });
 
-    await this.ses
-      .send(
-        new SendEmailCommand({
-          Source: fromEmail,
-          Destination: { ToAddresses: [contact.email] },
-          Message: {
-            Subject: {
-              Data: `Session notes for ${studentName} — ${sessionDate}`,
-              Charset: 'UTF-8',
-            },
-            Body: body,
-          },
-        }),
-      )
-      .catch((err: Error) => {
-        Logger.error(err.message, err);
-        return Promise.reject(err);
+    // One email each, so nobody sees another parent's address and each is
+    // greeted by name. If the first cannot be sent nothing has gone out and
+    // the request fails; after that a refused address is logged and skipped,
+    // so a retry never writes to the others twice.
+    let sent = 0;
+    for (const person of recipients) {
+      // Branded HTML (logo, brand colours) + a plain-text alternative built
+      // from the same parts; the notes are escaped, line breaks preserved.
+      const body = brandedEmail({
+        title: `Session notes for ${studentName}`,
+        greeting: `Hi ${person.first_name || 'there'},`,
+        intro:
+          `Here are the notes from ${studentName}'s session on ${sessionDate}` +
+          `${session.tutor_name ? ` with ${session.tutor_name}` : ''}:`,
+        body: notes,
       });
+      try {
+        await this.ses.send(
+          new SendEmailCommand({
+            Source: fromEmail,
+            Destination: { ToAddresses: [person.email] },
+            Message: {
+              Subject: {
+                Data: `Session notes for ${studentName} — ${sessionDate}`,
+                Charset: 'UTF-8',
+              },
+              Body: body,
+            },
+          }),
+        );
+        sent += 1;
+      } catch (err) {
+        Logger.error((err as Error).message, err);
+        if (sent === 0) throw err;
+      }
+    }
 
     // Best-effort stamp: the email is already out, so a failed write only
     // costs the display hint — never fail the request over it.
@@ -207,7 +223,34 @@ export class SessionsService {
       (err: Error) =>
         Logger.error(`Failed to stamp notes_emailed_at: ${err.message}`, err),
     );
-    return { id, message: 'Session notes emailed.', notes_emailed_at: now };
+    return {
+      id,
+      message: 'Session notes emailed.',
+      notes_emailed_at: now,
+      recipients: sent,
+    };
+  }
+
+  /**
+   * Who gets a family's session notes: the main parent, then every extra
+   * parent who was opted in (see guardian.model). Only people with an email
+   * address, and each address once.
+   */
+  private notesRecipients(
+    main: Contact | undefined,
+    extraParents: Contact[],
+  ): { email: string; first_name?: string }[] {
+    const seen = new Set<string>();
+    return [main, ...extraParents.filter((c) => c.family_emails === true)]
+      .map((c) => ({
+        email: (c?.email ?? '').trim().toLowerCase(),
+        first_name: c?.first_name,
+      }))
+      .filter(({ email }) => {
+        if (!email || seen.has(email)) return false;
+        seen.add(email);
+        return true;
+      });
   }
 
   /** Keyed GetItem for one session, or undefined when the id is unknown. */

@@ -906,10 +906,78 @@ describe('SessionsService', () => {
         first_name: 'Jane',
         email: 'jane@example.com',
       });
+      scanResolves(Contacts, []);
     });
 
     afterEach(() => {
       delete process.env.SES_FROM_EMAIL;
+    });
+
+    describe('a family with several parents', () => {
+      const will = {
+        id: 'g-1',
+        first_name: 'Will',
+        email: 'will@example.com',
+        family_id: 'c-1',
+        family_emails: true,
+      };
+      const sentTo = () =>
+        sesMock
+          .commandCalls(SendEmailCommand)
+          .map((call) => call.args[0].input.Destination?.ToAddresses);
+
+      it('also emails each extra parent who gets the session notes, on their own', async () => {
+        scanResolves(Contacts, [
+          will,
+          { id: 'g-2', email: 'bea@example.com', family_id: 'c-1' },
+          { id: 'g-3', family_id: 'c-1', family_emails: true },
+        ]);
+        const result = await service.emailSessionNotes('session-1');
+        expect(Contacts.scan).toHaveBeenCalledWith({
+          family_id: { eq: 'c-1' },
+        });
+        expect(sentTo()).toEqual([['jane@example.com'], ['will@example.com']]);
+        const second = sesMock.commandCalls(SendEmailCommand)[1].args[0].input;
+        expect(second.Message?.Body?.Text?.Data).toContain('Hi Will,');
+        expect(second.Message?.Body?.Text?.Data).not.toContain('Jane');
+        expect(result.recipients).toBe(2);
+      });
+
+      it('writes to one address once', async () => {
+        scanResolves(Contacts, [{ ...will, email: ' Jane@Example.com ' }]);
+        const result = await service.emailSessionNotes('session-1');
+        expect(sentTo()).toEqual([['jane@example.com']]);
+        expect(result.recipients).toBe(1);
+      });
+
+      it('reaches the extra parent when the main parent has no email', async () => {
+        Contacts.get.mockResolvedValue({ id: 'c-1', first_name: 'Jane' });
+        scanResolves(Contacts, [will]);
+        await service.emailSessionNotes('session-1');
+        expect(sentTo()).toEqual([['will@example.com']]);
+      });
+
+      it('still counts as sent when only a later parent’s email fails', async () => {
+        scanResolves(Contacts, [will]);
+        sesMock
+          .on(SendEmailCommand)
+          .resolvesOnce({})
+          .rejects(new Error('address refused'));
+        const result = await service.emailSessionNotes('session-1');
+        expect(result.recipients).toBe(1);
+        expect(Model.update).toHaveBeenCalledWith(
+          { id: 'session-1' },
+          { notes_emailed_at: expect.any(String) },
+        );
+      });
+
+      it('sends nothing when the family’s parents cannot be read', async () => {
+        scanRejects(Contacts, new Error('scan down'));
+        await expect(service.emailSessionNotes('session-1')).rejects.toThrow(
+          'scan down',
+        );
+        expect(sesMock.commandCalls(SendEmailCommand)).toHaveLength(0);
+      });
     });
 
     it('sends a branded HTML alternative with the notes escaped and line breaks kept', async () => {

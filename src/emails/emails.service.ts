@@ -8,6 +8,8 @@ import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { EmailsModel } from '../models/emails.model';
 import { EmailEntry } from '../models/email-entry.model';
+import { ContactsModel } from '../models/contacts.model';
+import { Contact } from '../models/contact.model';
 
 @Injectable()
 export class EmailsService {
@@ -92,13 +94,23 @@ export class EmailsService {
       });
   }
 
-  /** Files a queued email onto a contact, stamping who resolved it. */
+  /**
+   * Files a queued email onto a contact, stamping who resolved it. A family's
+   * mail is kept in one place: an email assigned to an extra parent is filed
+   * on the family's main contact.
+   */
   async assignEmail(id: string, contactId: string, assignedBy: string) {
     await this.requireEntry(id);
+    const contact = (await ContactsModel.get(contactId).catch(
+      (error: Error) => {
+        Logger.error(error.message, error);
+        return Promise.reject(error);
+      },
+    )) as unknown as Contact | undefined;
     return EmailsModel.update(
       { id },
       {
-        contact_id: contactId,
+        contact_id: contact?.family_id ?? contactId,
         status: 'matched',
         assigned_by: assignedBy,
         assigned_at: new Date().toISOString(),
