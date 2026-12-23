@@ -82,7 +82,28 @@ export class SessionsController {
     @Query('from') from: string,
     @Query('to') to: string,
   ): Promise<any> {
-    const user: User = req.user as User;
+    // A session stores its tutor's name as it was when the session was
+    // created; every list goes out under the name the tutor has today.
+    const sessions = (await this.readSessions(
+      req.user as User,
+      tutor,
+      student,
+      series,
+      from,
+      to,
+    )) as Session[];
+    return this.sessionsService.withTutorLabels(sessions);
+  }
+
+  /** The sessions this user may read for the given filters, or a 403. */
+  private async readSessions(
+    user: User,
+    tutor: string,
+    student: string,
+    series: string,
+    from: string,
+    to: string,
+  ): Promise<unknown> {
     const groups: string[] = user.groups ?? [];
     const isAdmin: boolean = groups.includes('Admins');
     // Lead Tutors are tutors for self-access purposes; their extra power is

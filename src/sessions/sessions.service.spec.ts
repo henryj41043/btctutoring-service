@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import { SessionsService } from './sessions.service';
 import { SessionsModel } from '../models/sessions.model';
@@ -52,10 +53,69 @@ describe('SessionsService', () => {
       providers: [SessionsService],
     }).compile();
     service = module.get<SessionsService>(SessionsService);
+    // The staff-name lookup finds nobody unless a test says otherwise.
+    scanResolves(Contacts, []);
   });
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('tutor names', () => {
+    const casey = {
+      id: 't-casey',
+      first_name: 'Casey',
+      last_name: 'Lee',
+      status: 'Staff',
+    };
+    const otherCasey = { ...casey, id: 't-casey-2', last_name: 'Reed' };
+
+    it('reads the names of everyone on the hiring side, staff or not', async () => {
+      const chain = scanResolves(Contacts, [casey]);
+      const labels = await service.tutorLabels();
+      expect(Contacts.scan).toHaveBeenCalledWith({
+        service: { eq: 'Hiring' },
+      });
+      expect(chain.attributes).toHaveBeenCalledWith([
+        'id',
+        'first_name',
+        'last_name',
+        'status',
+      ]);
+      expect(chain.all).toHaveBeenCalled();
+      expect(labels.get('t-casey')).toBe('Casey');
+    });
+
+    it('tells two staff with one first name apart', async () => {
+      scanResolves(Contacts, [casey, otherCasey]);
+      const labels = await service.tutorLabels();
+      expect(labels.get('t-casey')).toBe('Casey L.');
+      expect(labels.get('t-casey-2')).toBe('Casey R.');
+    });
+
+    it('answers with no names, not an error, when the lookup fails', async () => {
+      scanRejects(Contacts, new Error('throttled'));
+      const logged = jest.spyOn(Logger, 'error').mockImplementation();
+      await expect(service.tutorLabels()).resolves.toEqual(new Map());
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
+    });
+
+    it('gives sessions the current name of their tutor, in place', async () => {
+      scanResolves(Contacts, [{ ...casey, first_name: 'Cass' }]);
+      const sessions = [
+        sampleSession({ tutor_id: 't-casey', tutor_name: 'Casey' }),
+        sampleSession({ tutor_id: 't-gone', tutor_name: 'Stored' }),
+      ];
+      await expect(service.withTutorLabels(sessions)).resolves.toBe(sessions);
+      expect(sessions.map((x) => x.tutor_name)).toEqual(['Cass', 'Stored']);
+    });
+
+    it('does not look anyone up for an empty list', async () => {
+      Contacts.scan.mockClear();
+      await expect(service.withTutorLabels([])).resolves.toEqual([]);
+      expect(Contacts.scan).not.toHaveBeenCalled();
+    });
   });
 
   describe('createMakeupSet', () => {
@@ -660,6 +720,23 @@ describe('SessionsService', () => {
       expect(Model.__save).not.toHaveBeenCalled();
     });
 
+    it('names the tutor in the message as they are called today', async () => {
+      scanResolves(Model, [booked]);
+      scanResolves(Contacts, [
+        { id: 't-emily', first_name: 'Em', last_name: 'S', status: 'Staff' },
+      ]);
+      const candidate = copy();
+      const hits = await service.findSessionConflicts([candidate]);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].message).toBe(
+        'Em already has a make-up with Graham Burdick from 10:00 AM to 10:45 AM on Fri, Oct 23.',
+      );
+      expect(hits[0].existing.id).toBe('booked-1');
+      // What gets stored is left as it was sent.
+      expect(candidate.tutor_name).toBe('Emily Sentman');
+      expect(booked.tutor_name).toBe('Emily Sentman');
+    });
+
     it('createSession saves a back-to-back session', async () => {
       scanResolves(Model, [booked]);
       await service.createSession(
@@ -1028,6 +1105,27 @@ describe('SessionsService', () => {
         { id: 'session-1' },
         { notes_emailed_at: expect.any(String) },
       );
+    });
+
+    it('names the tutor as they are called today', async () => {
+      Model.get.mockResolvedValue(completed({ tutor_id: 't-tess' }));
+      const family = scanResolves(Contacts, []);
+      const hiring = scanResolves(Contacts, [
+        {
+          id: 't-tess',
+          first_name: 'Tessa',
+          last_name: 'Ray',
+          status: 'Staff',
+        },
+        { id: 't-2', first_name: 'Tessa', last_name: 'King', status: 'Staff' },
+      ]);
+      Contacts.scan.mockImplementation((where?: { service?: unknown }) =>
+        where?.service ? hiring : family,
+      );
+      await service.emailSessionNotes('session-1');
+      const send = sesMock.commandCalls(SendEmailCommand)[0].args[0].input;
+      expect(send.Message?.Body?.Text?.Data).toContain('with Tessa R.:');
+      expect(send.Message?.Body?.Text?.Data).not.toContain('with Tess:');
     });
 
     it('falls back to the student record name and a tutor-less line', async () => {

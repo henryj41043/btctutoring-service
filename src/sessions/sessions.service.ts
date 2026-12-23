@@ -43,6 +43,12 @@ import {
   findConflicts,
   SessionConflict,
 } from './session-conflicts';
+import {
+  labelTutors,
+  STAFF_SERVICE,
+  StaffName,
+  tutorLabels,
+} from './tutor-label';
 
 /** PUT /sessions/:id/attendance payload. */
 export class AttendanceRequest {
@@ -179,6 +185,10 @@ export class SessionsService {
       year: 'numeric',
     }).format(new Date(session.start_datetime));
 
+    // The tutor as they are called today, not as stored with the session.
+    const tutorName =
+      (await this.tutorLabels()).get(session.tutor_id) ?? session.tutor_name;
+
     // One email each, so nobody sees another parent's address and each is
     // greeted by name. If the first cannot be sent nothing has gone out and
     // the request fails; after that a refused address is logged and skipped,
@@ -192,7 +202,7 @@ export class SessionsService {
         greeting: `Hi ${person.first_name || 'there'},`,
         intro:
           `Here are the notes from ${studentName}'s session on ${sessionDate}` +
-          `${session.tutor_name ? ` with ${session.tutor_name}` : ''}:`,
+          `${tutorName ? ` with ${tutorName}` : ''}:`,
         body: notes,
       });
       try {
@@ -251,6 +261,39 @@ export class SessionsService {
         seen.add(email);
         return true;
       });
+  }
+
+  /**
+   * The name each staff member is shown under on a session, by contact id
+   * (see tutor-label.ts). One filtered read of the contacts table. A failed
+   * lookup is logged and answers with no names: the callers then show the
+   * name stored with the session, which is what they did before.
+   */
+  async tutorLabels(): Promise<Map<string, string>> {
+    try {
+      const people = (await ContactsModel.scan({
+        service: { eq: STAFF_SERVICE },
+      })
+        .attributes(['id', 'first_name', 'last_name', 'status'])
+        .all()
+        .exec()) as unknown as StaffName[];
+      return tutorLabels(people);
+    } catch (err) {
+      Logger.error(`Tutor names could not be read: ${(err as Error).message}`);
+      return new Map();
+    }
+  }
+
+  /**
+   * The sessions with `tutor_name` set to what their tutor is called today
+   * (changed in place). What a session stores is only a copy from the day it
+   * was created, so every list sent to the app goes through here.
+   */
+  async withTutorLabels<T extends { tutor_id?: string; tutor_name?: string }>(
+    sessions: T[],
+  ): Promise<T[]> {
+    if (sessions.length === 0) return sessions;
+    return labelTutors(sessions, await this.tutorLabels());
   }
 
   /** Keyed GetItem for one session, or undefined when the id is unknown. */
@@ -433,8 +476,15 @@ export class SessionsService {
   ): Promise<SessionConflict[]> {
     const window = conflictWindow(candidates);
     if (!window) return [];
-    const booked = (await this.getAllSessions(window)) as unknown as Session[];
-    return findConflicts(candidates, booked, ignoreIds);
+    const [booked, labels] = await Promise.all([
+      this.getAllSessions(window) as unknown as Promise<Session[]>,
+      this.tutorLabels(),
+    ]);
+    // The messages name tutors as they are called today. Copies, so that
+    // what gets stored stays as it was sent.
+    const named = (session: Session): Session =>
+      labelTutors([{ ...session }], labels)[0];
+    return findConflicts(candidates.map(named), booked.map(named), ignoreIds);
   }
 
   /** Refuses (409) candidates that double-book a tutor or a student. */

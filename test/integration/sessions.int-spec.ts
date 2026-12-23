@@ -53,6 +53,31 @@ describe('Sessions (integration)', () => {
     expect(Model.scan).toHaveBeenCalledWith();
   });
 
+  it('lists sessions under the name their tutor has today', async () => {
+    scanResolves(Model, [
+      { id: 's-1', tutor_id: 't-1', tutor_name: 'Casey' },
+      { id: 's-2', tutor_id: 't-2', tutor_name: 'Casey' },
+      { id: 's-3', tutor_id: 't-gone', tutor_name: 'Stored' },
+    ]);
+    scanResolves(ContactModel, [
+      { id: 't-1', first_name: 'Cass', last_name: 'Lee', status: 'Staff' },
+      { id: 't-2', first_name: 'Casey', last_name: 'Reed', status: 'Staff' },
+      { id: 't-3', first_name: 'Casey', last_name: 'King', status: 'Staff' },
+    ]);
+    const res = await request(server())
+      .get('/sessions')
+      .set('x-test-role', 'admin');
+    expect(res.status).toBe(200);
+    expect(res.body.map((s: { tutor_name: string }) => s.tutor_name)).toEqual([
+      'Cass',
+      'Casey R.',
+      'Stored',
+    ]);
+    expect(ContactModel.scan).toHaveBeenCalledWith({
+      service: { eq: 'Hiring' },
+    });
+  });
+
   it('a tutor can read their own sessions by tutor id', async () => {
     scanResolves(Model, []);
     const res = await request(server())

@@ -70,6 +70,10 @@ describe('SessionsController', () => {
       getSessionsByStudent: jest.fn(),
       getAllSessions: jest.fn(),
       getSessionsBySeries: jest.fn(),
+      // Names are the service's job: here it hands the list back untouched.
+      withTutorLabels: jest.fn((sessions: unknown[]) =>
+        Promise.resolve(sessions),
+      ) as unknown as jest.Mocked<SessionsService>['withTutorLabels'],
       getScheduledMakeupMinutes: jest.fn(),
       createMakeupSet: jest.fn(),
       createSession: jest.fn(),
@@ -304,6 +308,50 @@ describe('SessionsController', () => {
       await expect(
         controller.getSessions(reqAs(stranger), '', '', '', '', ''),
       ).rejects.toThrow('Unauthorized');
+    });
+
+    it('answers with the tutor names of today, whichever read it was', async () => {
+      const named = [session({ tutor_name: 'Tess R.' })];
+      service.withTutorLabels.mockResolvedValue(named);
+      const reads: [User, string, string, string, jest.Mock][] = [
+        [admin, '', '', '', service.getAllSessions as jest.Mock],
+        [admin, '', '', 'series-1', service.getSessionsBySeries as jest.Mock],
+        [admin, 'c-tutor', 'stu-1', '', service.getSessions as jest.Mock],
+        [tutor, 'c-tutor', '', '', service.getSessionsByTutor as jest.Mock],
+        [admin, '', 'stu-1', '', service.getSessionsByStudent as jest.Mock],
+      ];
+      for (const [user, tutorId, studentId, series, read] of reads) {
+        const stored = [session()];
+        read.mockResolvedValue(stored);
+        await expect(
+          controller.getSessions(
+            reqAs(user),
+            tutorId,
+            studentId,
+            series,
+            '',
+            '',
+          ),
+        ).resolves.toBe(named);
+        expect(service.withTutorLabels).toHaveBeenLastCalledWith(stored);
+      }
+    });
+
+    it('names only the sessions a tutor may see of a series', async () => {
+      const own = session({ id: 's-own' });
+      service.getSessionsBySeries.mockResolvedValue([
+        own,
+        session({ id: 's-other', tutor_id: 'c-someone' }),
+      ] as never);
+      await controller.getSessions(reqAs(tutor), '', '', 'series-1', '', '');
+      expect(service.withTutorLabels).toHaveBeenCalledWith([own]);
+    });
+
+    it('looks no names up for a read that is refused', async () => {
+      await expect(
+        controller.getSessions(reqAs(stranger), '', '', '', '', ''),
+      ).rejects.toThrow('Unauthorized');
+      expect(service.withTutorLabels).not.toHaveBeenCalled();
     });
 
     it('plain tutor + no params -> still unauthorized (team read is lead-only)', async () => {
